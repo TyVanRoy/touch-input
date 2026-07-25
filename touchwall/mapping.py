@@ -82,6 +82,23 @@ def load_mapping(path: Path | str = DEFAULT_HOMOGRAPHY_PATH) -> Mapping | None:
     )
 
 
+def map_touches(touches: list, mapping: "Mapping | None") -> list:
+    """Fill in `surf_xy` on tracked touches, in place.
+
+    The tracker deliberately knows nothing about projector space -- it works in camera
+    pixels -- so this is the seam where the two meet. With no mapping yet, `surf_xy`
+    stays at its default rather than being faked from image coordinates: a wrong mapping
+    silently producing plausible numbers is worse than an obviously absent one.
+    """
+    if mapping is None or not touches:
+        return touches
+
+    mapped = mapping.to_surface([t.cam_xy for t in touches])
+    for touch, (x, y) in zip(touches, mapped):
+        touch.surf_xy = (float(x), float(y))
+    return touches
+
+
 def order_quad(points: np.ndarray | list) -> np.ndarray:
     """Sort four points into top-left, top-right, bottom-right, bottom-left.
 

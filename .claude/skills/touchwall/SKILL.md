@@ -30,6 +30,7 @@ Match the symptom, then read the reference file named.
 | Ghost touches on an empty surface | `t_min_mm` under the noise floor; stale plane; holes read as objects | `references/tuning.md` |
 | Touches drop out mid-stroke | Finger leaving the band; temporal filter off; occlusion | `references/tuning.md` |
 | Position lands off the fingertip | Oblique blob smear; provisional vs calibrated mapping | `references/geometry.md` |
+| IDs swap, or a stroke breaks into several | Match radius, coast duration, smoothing lag | `references/tuning.md` |
 | Plane fit won't converge / poor coverage | Wrong intrinsics; non-flat surface; ROI includes floor | `references/geometry.md` |
 | Camera absent, slow, or full of holes | USB link speed; cable; surface material; sunlight | `references/hardware.md` |
 | Depth noisy frame to frame | Filter chain, especially temporal | `references/hardware.md` |

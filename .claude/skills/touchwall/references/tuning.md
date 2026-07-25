@@ -29,7 +29,11 @@ Set `t_min_mm` from evidence, not taste: run the plane calibration and read the 
 | Blob detected but wrong size | `area_min_px`/`area_max_px` scaled for a different distance | Read the px count in the debug overlay and set the window around it |
 | Palm registers as a touch | `area_max_px` too high | Lower it; the overlay shows the actual area |
 | Position offset from the fingertip | Provisional vs calibrated mapping | See `geometry.md`; provisional is only as good as the clicked ROI |
-| Jittery position | Tracker smoothing (One-Euro) not yet applied | M3 work; `one_euro.min_cutoff` / `beta` |
+| Jittery position at rest | One-Euro `min_cutoff` too high | Lower `one_euro.min_cutoff` (more smoothing when still) |
+| Position lags during fast drags | One-Euro `beta` too low | Raise `one_euro.beta` (cutoff rises faster with speed) |
+| IDs swap when fingers cross | `match_px` too large for the finger spacing | Lower `match_px`; check blobs are resolving separately |
+| A stroke breaks into several IDs | Coast too short, or `match_px` too small | Raise `coast_ms`; raise `match_px`/`recover_px` |
+| Contacts linger after lifting | `coast_ms` too long | Lower `coast_ms` (costs occlusion tolerance) |
 
 Areas are quoted at 848×480 and **scale with camera distance** — a fingertip at 1m covers
 roughly four times the pixels it does at 2m. Always re-check the area window after moving

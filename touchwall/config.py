@@ -109,6 +109,7 @@ class TrackerConfig:
     match_px: float = 40.0
     coast_ms: float = 200.0
     recover_px: float = 60.0
+    coast_extrapolate: bool = False
     one_euro: OneEuroConfig = field(default_factory=OneEuroConfig)
 
 

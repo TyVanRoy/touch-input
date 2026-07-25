@@ -31,7 +31,8 @@ from .calibration.plane import (
 from .capture import MockCamera, open_camera
 from .config import REPO_ROOT, Config
 from .detection import detect
-from .mapping import Mapping, provisional_from_roi
+from .mapping import Mapping, map_touches, provisional_from_roi
+from .tracker import Tracker
 from .types import DepthFrame
 from .ui import UI, Action, FrameStats
 
@@ -51,6 +52,7 @@ class Pipeline:
         self.surface: SurfaceModel | None = None
         self.mapping: Mapping | None = None
         self.roi_polygon: list[list[int]] | None = None
+        self.tracker = Tracker(config.tracker, config.touch)
 
         self._load_existing_calibration()
 
@@ -89,6 +91,11 @@ class Pipeline:
         ok, summary = self.surface.is_healthy(self.config.surface.min_coverage)
         log.log(logging.INFO if ok else logging.WARNING, "plane calibration: %s", summary)
         self.surface.save(DEFAULT_SURFACE_PATH)
+
+        # Heights are now measured against a different surface, so every live track is
+        # based on stale geometry. Starting clean beats emitting a burst of spurious
+        # moves and ups.
+        self.tracker.reset()
 
     def set_roi(self, polygon: list[list[int]], shape: tuple[int, int]) -> None:
         self.roi_polygon = polygon
@@ -175,7 +182,7 @@ def run(config: Config, mock_dir: str | None, ui_mode: str | None) -> int:
     ui = UI(config.ui)
 
     frame_times: deque[float] = deque(maxlen=30)
-    capture_ms = detect_ms = render_ms = 0.0
+    capture_ms = detect_ms = track_ms = render_ms = 0.0
 
     # Calibration needs a burst of frames, but they arrive one per loop iteration; when
     # this is non-empty the loop is collecting rather than detecting.
@@ -200,10 +207,26 @@ def run(config: Config, mock_dir: str | None, ui_mode: str | None) -> int:
                     collecting = None
 
             detection = None
+            touches = []
             if pipeline.surface is not None and collecting is None:
                 started = time.perf_counter()
                 detection = detect(frame.depth_mm, pipeline.surface, config.touch)
                 detect_ms = (time.perf_counter() - started) * 1000.0
+
+                started = time.perf_counter()
+                touches = pipeline.tracker.update(detection.touches, frame.timestamp)
+                map_touches(touches, pipeline.mapping)
+                track_ms = (time.perf_counter() - started) * 1000.0
+
+                # These events are what outputs/tuio.py and outputs/ws.py will broadcast.
+                # Until those exist, log the lifecycle transitions so the tracker's
+                # behaviour is observable from the console as well as the overlay.
+                for touch in touches:
+                    if touch.phase != "move":
+                        log.debug(
+                            "touch %d %s at (%.0f, %.0f) pressure %.2f",
+                            touch.id, touch.phase, *touch.cam_xy, touch.pressure,
+                        )
 
             surface_summary, surface_ok = pipeline.surface_status()
             extra = []
@@ -216,12 +239,16 @@ def run(config: Config, mock_dir: str | None, ui_mode: str | None) -> int:
                     )
                 )
 
+            tracks = pipeline.tracker.active_tracks
+
             stats = FrameStats(
                 fps=len(frame_times) / sum(frame_times) if sum(frame_times) > 0 else 0.0,
                 capture_ms=capture_ms,
                 detect_ms=detect_ms,
+                track_ms=track_ms,
                 render_ms=render_ms,
-                touches=len(detection.touches) if detection else 0,
+                touches=len(tracks),
+                candidates=len(detection.touches) if detection else 0,
                 rejected=detection.rejected if detection else 0,
                 surface_summary=surface_summary,
                 surface_ok=surface_ok,
@@ -239,6 +266,7 @@ def run(config: Config, mock_dir: str | None, ui_mode: str | None) -> int:
                 stats=stats,
                 t_min=config.touch.t_min_mm,
                 t_max=config.touch.t_max_mm,
+                tracks=tracks,
             )
             render_ms = (time.perf_counter() - started) * 1000.0
 

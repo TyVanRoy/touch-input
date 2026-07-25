@@ -12,11 +12,11 @@ See `docs/touch-input-pipeline-spec.md` for the full technical spec.
 
 ## Status
 
-Working: capture, plane calibration, touch detection, operator UI, record/replay,
-65 tests. Milestones M0–M2 met against synthetic data, pending validation on a real wall.
+Working: capture, plane calibration, touch detection, tracking with stable IDs, operator
+UI, record/replay, 89 tests. Milestones M0–M3 met against synthetic data, pending
+validation on a real wall.
 
-Not yet built: tracking (M3), homography calibration (M4), TUIO/WebSocket outputs, the
-paint demo.
+Not yet built: homography calibration (M4), TUIO/WebSocket outputs, the paint demo.
 
 ## Setup
 

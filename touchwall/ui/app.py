@@ -52,8 +52,10 @@ class FrameStats:
     fps: float = 0.0
     capture_ms: float = 0.0
     detect_ms: float = 0.0
+    track_ms: float = 0.0
     render_ms: float = 0.0
-    touches: int = 0
+    touches: int = 0     # confirmed, tracked contacts
+    candidates: int = 0  # raw blobs this frame, before tracking
     rejected: int = 0
     surface_summary: str = "no surface model"
     surface_ok: bool = False
@@ -156,6 +158,7 @@ class UI:
         stats: FrameStats,
         t_min: float,
         t_max: float,
+        tracks: list | None = None,
     ) -> UIEvent:
         """Draw one frame and return whatever the operator asked for."""
         status = self._status_lines(stats)
@@ -172,6 +175,7 @@ class UI:
             detection=detection,
             surface=surface,
             status_lines=status,
+            tracks=tracks,
             roi_polygon=roi_polygon,
             roi_in_progress=self.roi_editing,
             view=self.view,
@@ -181,7 +185,7 @@ class UI:
             show_mask=self.show_mask,
         )
 
-        surface_image = self._render_surface(detection, mapping)
+        surface_image = self._render_surface(detection, mapping, tracks)
 
         if self.mode == "combined":
             cv2.imshow(CONTROLLER_WINDOW, _side_by_side(controller, surface_image))
@@ -193,30 +197,45 @@ class UI:
 
         return self._handle_key(cv2.waitKey(1) & 0xFF)
 
-    def _render_surface(self, detection, mapping) -> np.ndarray:
+    def _render_surface(self, detection, mapping, tracks=None) -> np.ndarray:
         points: list[tuple[float, float]] = []
-        if detection is not None and mapping is not None and detection.touches:
-            cam_points = [c.cam_xy for c in detection.touches]
-            points = [tuple(p) for p in mapping.to_surface(cam_points)]
+        labels: list[str] | None = None
+        ids: list[int] | None = None
+
+        if mapping is not None:
+            # Prefer tracked contacts: they carry stable IDs, which is what the surface
+            # view is ultimately showing. Fall back to raw candidates before the tracker
+            # has confirmed anything, so the view is not blank while you press.
+            if tracks:
+                points = [tuple(p) for p in mapping.to_surface([t.cam_xy for t in tracks])]
+                labels = [f"#{t.id}" for t in tracks]
+                ids = [t.id for t in tracks]
+            elif detection is not None and detection.touches:
+                points = [tuple(p) for p in mapping.to_surface(
+                    [c.cam_xy for c in detection.touches]
+                )]
 
         return views.render_surface(
             points,
             size=(960, 540),
             provisional=mapping.provisional if mapping else True,
             calibrated=mapping is not None,
+            labels=labels,
+            color_ids=ids,
         )
 
     def _status_lines(self, stats: FrameStats) -> list[tuple[str, tuple[int, int, int]]]:
-        total_ms = stats.capture_ms + stats.detect_ms + stats.render_ms
+        total_ms = stats.capture_ms + stats.detect_ms + stats.track_ms + stats.render_ms
         lines = [
             (f"{stats.fps:5.1f} fps   {total_ms:4.1f} ms/frame   [{stats.source}]", views.WHITE),
             (
                 f"  capture {stats.capture_ms:4.1f}  detect {stats.detect_ms:4.1f}"
-                f"  render {stats.render_ms:4.1f}",
+                f"  track {stats.track_ms:4.1f}  render {stats.render_ms:4.1f}",
                 views.DIM,
             ),
             (
-                f"touches {stats.touches}   rejected {stats.rejected}",
+                f"touches {stats.touches}   blobs {stats.candidates}"
+                f"   rejected {stats.rejected}",
                 views.GREEN if stats.touches else views.DIM,
             ),
             (stats.surface_summary, views.GREEN if stats.surface_ok else views.RED),

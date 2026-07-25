@@ -53,6 +53,7 @@ is exercisable and testable with no camera attached.
 touchwall/
   capture.py            RealSenseCamera + MockCamera behind one protocol
   detection.py          height map -> touch band -> blobs -> candidates
+  tracker.py            greedy NN matching, One-Euro smoothing, coasting -> stable IDs
   mapping.py            homography, camera pixels -> normalized [0..1] surface space
   types.py              DepthFrame, Intrinsics, TouchCandidate, Touch  (stable contracts)
   config.py             config.yaml -> nested dataclasses, spec defaults as fallbacks
@@ -79,15 +80,20 @@ calib/ recordings/ debug_dumps/    gitignored artifacts
   `depth_scale`. Never hardcode 0.001 — it is per-device and a preset can change it.
 - **`SurfaceModel.border_ring` is a `cached_property`.** If you mutate `roi_mask`, evict
   it (`model.__dict__.pop("border_ring", None)`) or detection uses a stale rim.
+- **The tracker matches on `raw_xy`, never on the smoothed `cam_xy`.** One-Euro lags a
+  fast contact by ~18px at 600px/s, which eats most of the 40px match radius before the
+  finger has moved. Matching on the smoothed position makes crossing fingers swap IDs or
+  spawn duplicates mid-stroke. Smoothing is for output; association uses measurements.
 - Keep the dataclasses in `types.py` stable — they are the seams that make stages
   swappable.
 
 ## Status
 
-Built: capture, plane calibration, detection, UI (3 display modes), mock/replay, tests.
-Milestones M0–M2 are met against synthetic data; M1–M2 await validation on a real wall.
+Built: capture, plane calibration, detection, tracking, UI (3 display modes),
+mock/replay, tests. Milestones M0–M3 are met against synthetic data; M1–M3 await
+validation on a real wall.
 
-Not built yet: `tracker.py` (M3), `calibration/homography.py` (M4), `outputs/tuio.py`,
+Not built yet: `calibration/homography.py` (M4), `outputs/tuio.py`,
 `outputs/ws.py`, `demo/paint.html`. The projector arrives ~2026-08-01; until then the
 surface view uses a **provisional** mapping derived from the 4-corner ROI, which is a
 stand-in, not a calibration — see `mapping.py`.

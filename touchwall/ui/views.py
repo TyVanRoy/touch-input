@@ -136,15 +136,26 @@ def draw_roi(image: np.ndarray, polygon, closed: bool = True, color=YELLOW) -> n
     return image
 
 
-def draw_candidates(image: np.ndarray, candidates: list[TouchCandidate]) -> np.ndarray:
-    """Mark each detection with its contact point, extent and height above the surface."""
+def draw_candidates(
+    image: np.ndarray, candidates: list[TouchCandidate], dim: bool = False
+) -> np.ndarray:
+    """Mark each raw detection with its contact point, extent and height.
+
+    With the tracker running these are drawn dim and unlabelled underneath the tracks:
+    the useful signal then is the *difference* between them -- a candidate with no track
+    on it is a contact the tracker is failing to pick up.
+    """
     for i, candidate in enumerate(candidates):
         x, y = int(round(candidate.cam_xy[0])), int(round(candidate.cam_xy[1]))
-        color = BLUE if candidate.kind == "hover" else touch_color(i)
+        color = DIM if dim else (BLUE if candidate.kind == "hover" else touch_color(i))
 
         # Radius from area, so an implausibly large blob is visibly large.
         radius = int(np.clip(np.sqrt(candidate.area_px / np.pi), 4, 40))
         cv2.circle(image, (x, y), radius, color, 1, cv2.LINE_AA)
+
+        if dim:
+            continue
+
         cv2.drawMarker(image, (x, y), color, cv2.MARKER_CROSS, 11, 1, cv2.LINE_AA)
         cv2.putText(
             image,
@@ -155,6 +166,37 @@ def draw_candidates(image: np.ndarray, candidates: list[TouchCandidate]) -> np.n
             color,
             1,
             cv2.LINE_AA,
+        )
+    return image
+
+
+def draw_tracks(image: np.ndarray, tracks: list) -> np.ndarray:
+    """Draw confirmed contacts: identity, trail, and whether they are coasting.
+
+    Colour is keyed to the track ID rather than to position in the list, so a contact
+    keeps its colour for its whole life and an ID swap is immediately visible.
+    """
+    from ..tracker import TrackState
+
+    for track in tracks:
+        color = touch_color(track.id)
+        coasting = track.state is TrackState.COASTING
+
+        if len(track.trail) > 1:
+            points = np.asarray(track.trail, dtype=np.int32).reshape(-1, 1, 2)
+            cv2.polylines(image, [points], False, color, 1, cv2.LINE_AA)
+
+        x, y = int(round(track.cam_xy[0])), int(round(track.cam_xy[1]))
+        radius = int(np.clip(np.sqrt(max(track.area_px, 1) / np.pi), 5, 40))
+
+        # A coasting contact is drawn hollow and dashed-thin: it is the tracker's guess,
+        # not a measurement, and the operator should be able to tell at a glance.
+        cv2.circle(image, (x, y), radius, color, 1 if coasting else 2, cv2.LINE_AA)
+        cv2.drawMarker(image, (x, y), color, cv2.MARKER_CROSS, 13, 1, cv2.LINE_AA)
+
+        label = f"#{track.id}" + (" coast" if coasting else "")
+        cv2.putText(
+            image, label, (x + radius + 5, y - 4), FONT, 0.44, color, 1, cv2.LINE_AA
         )
     return image
 
@@ -194,6 +236,7 @@ def render_controller(
     detection: DetectionResult | None,
     surface: SurfaceModel | None,
     status_lines: list[tuple[str, tuple[int, int, int]]],
+    tracks: list | None = None,
     roi_polygon=None,
     roi_in_progress: bool = False,
     view: str = "height",
@@ -228,7 +271,9 @@ def render_controller(
     draw_roi(image, roi_polygon, closed=not roi_in_progress)
 
     if detection is not None:
-        draw_candidates(image, detection.candidates)
+        draw_candidates(image, detection.candidates, dim=bool(tracks))
+    if tracks:
+        draw_tracks(image, tracks)
 
     draw_text_panel(image, status_lines)
     return image
@@ -240,6 +285,7 @@ def render_surface(
     provisional: bool = True,
     calibrated: bool = False,
     labels: list[str] | None = None,
+    color_ids: list[int] | None = None,
 ) -> np.ndarray:
     """Normalized projector space: what the projector will show once it arrives.
 
@@ -262,7 +308,11 @@ def render_surface(
         out_of_bounds = not (0.0 <= nx <= 1.0 and 0.0 <= ny <= 1.0)
         px = int(np.clip(nx, 0.0, 1.0) * (width - 1))
         py = int(np.clip(ny, 0.0, 1.0) * (height - 1))
-        color = RED if out_of_bounds else touch_color(i)
+
+        # Key colour to the track ID where we have one, so a contact keeps its colour
+        # here and in the controller view.
+        key = color_ids[i] if color_ids and i < len(color_ids) else i
+        color = RED if out_of_bounds else touch_color(key)
 
         cv2.circle(canvas, (px, py), 26, color, 2, cv2.LINE_AA)
         cv2.circle(canvas, (px, py), 6, color, -1, cv2.LINE_AA)

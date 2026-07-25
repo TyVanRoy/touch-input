@@ -46,9 +46,10 @@ touch:
     max_mm: 120
 
 tracker:
-  match_px: 40
+  match_px: 40        # how far a contact may move between frames and still be the same one
   coast_ms: 200       # how long a lost track survives before it emits "up"
-  recover_px: 60
+  recover_px: 60      # wider radius to re-link a coasting track that reappears
+  coast_extrapolate: false  # coast at last velocity instead of holding position
   one_euro: {min_cutoff: 1.0, beta: 0.007}
 
 outputs:
