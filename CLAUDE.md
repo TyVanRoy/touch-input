@@ -55,6 +55,9 @@ touchwall/
   detection.py          height map -> touch band -> blobs -> candidates
   tracker.py            greedy NN matching, One-Euro smoothing, coasting -> stable IDs
   mapping.py            homography, camera pixels -> normalized [0..1] surface space
+  outputs/ws.py         WebSocket :8765, per-frame JSON (asyncio on a daemon thread)
+  outputs/tuio.py       TUIO 1.1 /tuio/2Dcur over UDP :3333
+  demo_server.py        static HTTP for demo/, so paint.html is not opened via file://
   types.py              DepthFrame, Intrinsics, TouchCandidate, Touch  (stable contracts)
   config.py             config.yaml -> nested dataclasses, spec defaults as fallbacks
   main.py               pipeline wiring + the frame loop
@@ -80,6 +83,15 @@ calib/ recordings/ debug_dumps/    gitignored artifacts
   `depth_scale`. Never hardcode 0.001 — it is per-device and a preset can change it.
 - **`SurfaceModel.border_ring` is a `cached_property`.** If you mutate `roi_mask`, evict
   it (`model.__dict__.pop("border_ring", None)`) or detection uses a stale rim.
+- **Outputs receive `tracker.current_touches()`, not `tracker.update()`'s return value.**
+  `update` reports what *changed*; outputs need what *is*. TUIO's `alive` message must
+  enumerate every live contact each frame, and a coasting contact missing from the wire
+  flickers off and back on in every client.
+- **Broadcast happens before rendering in the frame loop.** That keeps the spec's
+  touch-to-emit latency budget free of the debug UI's render cost. Don't reorder them.
+- **`demo/paint.html` must be served over HTTP, not opened from disk.** Chrome and Edge
+  treat a `file://` page as an opaque origin and block its WebSocket to localhost under
+  Private Network Access. `demo_server.py` exists solely for this.
 - **The tracker matches on `raw_xy`, never on the smoothed `cam_xy`.** One-Euro lags a
   fast contact by ~18px at 600px/s, which eats most of the 40px match radius before the
   finger has moved. Matching on the smoothed position makes crossing fingers swap IDs or
@@ -89,12 +101,15 @@ calib/ recordings/ debug_dumps/    gitignored artifacts
 
 ## Status
 
-Built: capture, plane calibration, detection, tracking, UI (3 display modes),
-mock/replay, tests. Milestones M0–M3 are met against synthetic data; M1–M3 await
-validation on a real wall.
+Built: capture, plane calibration, detection, tracking, TUIO + WebSocket outputs, the
+paint demo, UI (3 display modes), mock/replay, 105 tests. Milestones M0–M3 are met
+against synthetic data; M1–M3 await validation on a real wall.
 
-Not built yet: `calibration/homography.py` (M4), `outputs/tuio.py`,
-`outputs/ws.py`, `demo/paint.html`. The projector arrives ~2026-08-01; until then the
+Not built yet: `calibration/homography.py` (M4 — needs the projector). The rest of M4's
+client half is done: `python -m touchwall --mock recordings/synthetic-touches` serves a
+working paint demo at http://127.0.0.1:8080/paint.html.
+
+The projector arrives ~2026-08-01; until then the
 surface view uses a **provisional** mapping derived from the 4-corner ROI, which is a
 stand-in, not a calibration — see `mapping.py`.
 

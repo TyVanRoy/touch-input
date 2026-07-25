@@ -30,8 +30,10 @@ from .calibration.plane import (
 )
 from .capture import MockCamera, open_camera
 from .config import REPO_ROOT, Config
+from .demo_server import DemoServer
 from .detection import detect
 from .mapping import Mapping, map_touches, provisional_from_roi
+from .outputs import Broadcaster, TuioOutput, WebSocketOutput
 from .tracker import Tracker
 from .types import DepthFrame
 from .ui import UI, Action, FrameStats
@@ -112,6 +114,25 @@ class Pipeline:
 
         log.info("ROI set with %d corners", len(polygon))
 
+    def use_default_roi(self) -> None:
+        """An inset rectangle covering most of the frame.
+
+        Only for replay. On a live rig the ROI is where the operator masks off the floor,
+        the ceiling and the bystanders, and guessing at that is worse than having none --
+        but a recording has already framed itself, and requiring four clicks before
+        anything appears makes replay needlessly awkward.
+        """
+        intrinsics = self.camera.intrinsics
+        inset_x = int(intrinsics.width * 0.06)
+        inset_y = int(intrinsics.height * 0.06)
+        self.roi_polygon = [
+            [inset_x, inset_y],
+            [intrinsics.width - inset_x, inset_y],
+            [intrinsics.width - inset_x, intrinsics.height - inset_y],
+            [inset_x, intrinsics.height - inset_y],
+        ]
+        self._rebuild_mapping()
+
     def _rebuild_mapping(self) -> None:
         if not self.roi_polygon:
             return
@@ -165,7 +186,37 @@ def save_debug_bundle(frame: DepthFrame, pipeline: Pipeline, detection) -> Path:
     return path
 
 
-def run(config: Config, mock_dir: str | None, ui_mode: str | None) -> int:
+def build_outputs(config: Config, enabled: bool) -> Broadcaster:
+    """Bring up the broadcast outputs, tolerating any that cannot start.
+
+    A port already in use is a nuisance, not a reason to refuse to track touches -- the
+    operator may well have a stale instance running and no console to fix it from.
+    """
+    if not enabled:
+        log.info("outputs disabled")
+        return Broadcaster([])
+
+    outputs: list = []
+    for name, factory in (
+        ("websocket", lambda: WebSocketOutput(config.outputs.ws_port)),
+        ("tuio", lambda: TuioOutput(config.outputs.tuio_port)),
+    ):
+        try:
+            outputs.append(factory())
+        except Exception as exc:  # noqa: BLE001
+            log.error("%s output failed to start: %s", name, exc)
+
+    return Broadcaster(outputs)
+
+
+def run(
+    config: Config,
+    mock_dir: str | None,
+    ui_mode: str | None,
+    outputs_enabled: bool = True,
+    serve_demo: bool = True,
+    demo_port: int = 8080,
+) -> int:
     if ui_mode:
         config.ui.mode = ui_mode
 
@@ -179,6 +230,8 @@ def run(config: Config, mock_dir: str | None, ui_mode: str | None) -> int:
 
     source = f"mock {Path(mock_dir).name}" if mock_dir else "camera"
     pipeline = Pipeline(config, camera, source)
+    broadcaster = build_outputs(config, outputs_enabled)
+    demo = DemoServer(demo_port) if (serve_demo and outputs_enabled) else None
     ui = UI(config.ui)
 
     frame_times: deque[float] = deque(maxlen=30)
@@ -188,8 +241,18 @@ def run(config: Config, mock_dir: str | None, ui_mode: str | None) -> int:
     # this is non-empty the loop is collecting rather than detecting.
     collecting: list[np.ndarray] | None = None
 
+    if mock_dir is not None:
+        # A recording carries its own geometry, so calibrate from the clip rather than
+        # trusting a surface.npz left behind by a live session on a different wall.
+        pipeline.surface = None
+        pipeline.tracker.reset()
+        collecting = []
+        if not pipeline.roi_polygon:
+            pipeline.use_default_roi()
+        log.info("replay: calibrating the surface from the recording's first frames")
+
     log.info("running: %s, ui mode '%s'", source, config.ui.mode)
-    if pipeline.surface is None:
+    if pipeline.surface is None and mock_dir is None:
         log.info("no surface model yet -- clear the surface and press [p]")
 
     try:
@@ -218,15 +281,20 @@ def run(config: Config, mock_dir: str | None, ui_mode: str | None) -> int:
                 map_touches(touches, pipeline.mapping)
                 track_ms = (time.perf_counter() - started) * 1000.0
 
-                # These events are what outputs/tuio.py and outputs/ws.py will broadcast.
-                # Until those exist, log the lifecycle transitions so the tracker's
-                # behaviour is observable from the console as well as the overlay.
                 for touch in touches:
                     if touch.phase != "move":
                         log.debug(
                             "touch %d %s at (%.0f, %.0f) pressure %.2f",
                             touch.id, touch.phase, *touch.cam_xy, touch.pressure,
                         )
+
+                # Outputs get the full current set plus this frame's ends, not just the
+                # change events: TUIO's alive message has to enumerate every live contact,
+                # and a coasting contact missing from the wire flickers in every client.
+                broadcast_set = pipeline.tracker.current_touches()
+                broadcast_set += [t for t in touches if t.phase == "up"]
+                map_touches(broadcast_set, pipeline.mapping)
+                broadcaster.send(broadcast_set, frame.timestamp)
 
             surface_summary, surface_ok = pipeline.surface_status()
             extra = []
@@ -286,6 +354,9 @@ def run(config: Config, mock_dir: str | None, ui_mode: str | None) -> int:
         log.info("interrupted")
     finally:
         ui.close()
+        broadcaster.close()
+        if demo is not None:
+            demo.close()
         camera.close()
 
     return 0
@@ -299,6 +370,13 @@ def main(argv: list[str] | None = None) -> int:
         "--ui", default=None, choices=["controller", "projector", "combined"],
         help="override the display mode from config",
     )
+    parser.add_argument(
+        "--no-outputs", action="store_true", help="do not start the TUIO/WebSocket servers"
+    )
+    parser.add_argument(
+        "--no-demo", action="store_true", help="do not serve demo/paint.html over HTTP"
+    )
+    parser.add_argument("--demo-port", type=int, default=8080)
     parser.add_argument("--verbose", "-v", action="store_true")
     args = parser.parse_args(argv)
 
@@ -308,7 +386,14 @@ def main(argv: list[str] | None = None) -> int:
         datefmt="%H:%M:%S",
     )
 
-    return run(Config.load(args.config), args.mock, args.ui)
+    return run(
+        Config.load(args.config),
+        args.mock,
+        args.ui,
+        outputs_enabled=not args.no_outputs,
+        serve_demo=not args.no_demo,
+        demo_port=args.demo_port,
+    )
 
 
 if __name__ == "__main__":

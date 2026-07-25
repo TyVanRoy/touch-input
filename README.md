@@ -12,11 +12,25 @@ See `docs/touch-input-pipeline-spec.md` for the full technical spec.
 
 ## Status
 
-Working: capture, plane calibration, touch detection, tracking with stable IDs, operator
-UI, record/replay, 89 tests. Milestones M0–M3 met against synthetic data, pending
-validation on a real wall.
+Working: capture, plane calibration, touch detection, tracking with stable IDs,
+TUIO + WebSocket outputs, the paint demo, operator UI, record/replay, 105 tests.
+Milestones M0–M3 met against synthetic data, pending validation on a real wall.
 
-Not yet built: homography calibration (M4), TUIO/WebSocket outputs, the paint demo.
+Not yet built: homography calibration (M4), which needs the projector.
+
+## Try it right now, with no hardware
+
+```powershell
+.venv\Scripts\python.exe tools\make_synthetic_recording.py --overwrite
+.venv\Scripts\python.exe -m touchwall --mock recordings\synthetic-touches --ui combined
+```
+
+Then open **http://127.0.0.1:8080/paint.html**. Synthetic fingers paint coloured strokes
+in the browser while the operator window shows the depth view, the tracked contacts and
+the surface mapping side by side.
+
+Open the demo over HTTP, not by double-clicking the file — browsers block WebSocket
+connections from `file://` pages to localhost.
 
 ## Setup
 
@@ -55,6 +69,17 @@ Without hardware:
 
 Hotkeys: `[p]` plane · `[r]` ROI · `[v]` depth/height view · `[m]` mask · `[s]` save
 frame bundle · `[q]` quit.
+
+## Outputs
+
+Both always-on, both stateless — clients connect and disconnect freely.
+
+- **WebSocket** `:8765` — per-frame JSON:
+  `{"t":…,"touches":[{"id":12,"phase":"move","x":0.43,"y":0.77,"pressure":0.6}]}`
+- **TUIO 1.1** UDP `:3333` — `/tuio/2Dcur` alive/set/fseq, which TouchDesigner,
+  Processing, Max and openFrameworks ingest natively.
+
+Disable with `--no-outputs`; skip the demo HTTP server with `--no-demo`.
 
 ## Display modes
 

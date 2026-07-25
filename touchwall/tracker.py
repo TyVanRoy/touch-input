@@ -103,6 +103,7 @@ class Track:
     height_mm: float
     area_px: int
     state: TrackState
+    phase: str = "down"   # what this contact's most recent event was
     hits: int = 1
     last_seen: float = 0.0
     velocity: tuple[float, float] = (0.0, 0.0)
@@ -241,11 +242,13 @@ class Tracker:
             if track.hits < self.touch_config.confirm_frames:
                 return None  # still proving itself; nothing announced yet
             track.state = TrackState.ACTIVE
+            track.phase = "down"
             return self._touch(track, "down")
 
         # A coasting track that finds a blob again was never really gone: resume as a
         # move, with no down/up pair, so the client's stroke stays unbroken.
         track.state = TrackState.ACTIVE
+        track.phase = "move"
         return self._touch(track, "move")
 
     def _advance_unmatched(self, track: Track, timestamp: float) -> tuple[Touch | None, bool]:
@@ -257,9 +260,11 @@ class Tracker:
 
         if track.state is TrackState.ACTIVE:
             track.state = TrackState.COASTING
+            track.phase = "move"  # to a client a coasting contact is simply still there
 
         elapsed_ms = (timestamp - track.last_seen) * 1000.0
         if elapsed_ms > self.config.coast_ms:
+            track.phase = "up"
             return self._touch(track, "up"), False
 
         if self.config.coast_extrapolate:
@@ -316,6 +321,16 @@ class Tracker:
     def active_tracks(self) -> list[Track]:
         """Tracks worth drawing: confirmed, whether currently matched or coasting."""
         return [t for t in self.tracks if t.state is not TrackState.PENDING]
+
+    def current_touches(self) -> list[Touch]:
+        """Every contact that exists right now, as a full snapshot.
+
+        Distinct from what `update` returns. `update` reports what *changed* this frame;
+        this reports what *is*. Outputs need the latter -- TUIO's alive message must list
+        every live contact each frame, and a coasting contact that vanished from the wire
+        would flicker off and back on in every client.
+        """
+        return [self._touch(track, track.phase) for track in self.active_tracks]
 
     def reset(self) -> None:
         """Drop all state. Used when the surface model changes underneath us."""

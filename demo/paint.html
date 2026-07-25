@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<!--
+  The client. Deliberately trivial -- the server is the product.
+
+  Connects to the touch server's WebSocket, gives every touch ID its own hue, and draws
+  strokes whose width follows velocity. Fullscreen this on the projector output and it is
+  the demo. Double-tap a corner to clear.
+
+  Open it directly from disk; no build step, no dependencies, one file.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>touchwall — paint</title>
+<style>
+  :root { color-scheme: dark; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0a0a0c; }
+  body { font: 13px ui-monospace, "Cascadia Code", Menlo, Consolas, monospace; cursor: none; }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  #hud {
+    position: fixed; top: 14px; left: 14px; padding: 10px 14px;
+    background: rgba(12,12,16,.72); border: 1px solid rgba(255,255,255,.10);
+    border-radius: 7px; color: #cfd2d6; line-height: 1.65; letter-spacing: .2px;
+    pointer-events: none; transition: opacity .4s; backdrop-filter: blur(6px);
+  }
+  #hud.faded { opacity: .22; }
+  #hud b { color: #fff; font-weight: 600; }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+         margin-right: 7px; vertical-align: middle; }
+  .on  { background: #57d977; box-shadow: 0 0 8px #57d977; }
+  .off { background: #e2564f; box-shadow: 0 0 8px #e2564f; }
+  .hint { color: #6b7076; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud">
+  <div><span id="dot" class="dot off"></span><b>touchwall</b> <span id="status">connecting…</span></div>
+  <div id="stats" class="hint">no touches yet</div>
+  <div class="hint">double-tap a corner to clear</div>
+</div>
+
+<script>
+const WS_URL = `ws://${location.hostname || '127.0.0.1'}:8765`;
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d', { alpha: false });
+const hud = document.getElementById('hud');
+const dot = document.getElementById('dot');
+const statusEl = document.getElementById('status');
+const statsEl = document.getElementById('stats');
+
+// ---------------------------------------------------------------- canvas sizing
+// The paint layer is kept in an offscreen buffer so a window resize does not wipe the
+// artwork, and so the glow pass can composite over it cheaply each frame.
+let paint = document.createElement('canvas');
+let pctx = paint.getContext('2d');
+let dpr = 1;
+
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.floor(innerWidth * dpr), h = Math.floor(innerHeight * dpr);
+
+  const previous = document.createElement('canvas');
+  previous.width = paint.width; previous.height = paint.height;
+  if (paint.width) previous.getContext('2d').drawImage(paint, 0, 0);
+
+  canvas.width = w; canvas.height = h;
+  paint.width = w; paint.height = h;
+  pctx = paint.getContext('2d');
+  pctx.lineCap = 'round';
+  pctx.lineJoin = 'round';
+  if (previous.width) pctx.drawImage(previous, 0, 0, w, h);
+}
+addEventListener('resize', resize);
+resize();
+
+// ---------------------------------------------------------------- touch state
+const strokes = new Map();   // id -> {x, y, hue, width}
+const particles = [];
+let touchCount = 0, frames = 0, lastFrameAt = 0, fps = 0;
+
+// Golden-angle hue stepping: consecutive IDs land far apart on the colour wheel, so two
+// fingers down at once are never a near-identical colour.
+const hueFor = id => (id * 137.508) % 360;
+
+function onFrame(msg) {
+  const now = performance.now();
+  if (lastFrameAt) fps = fps * 0.9 + (1000 / Math.max(now - lastFrameAt, 1)) * 0.1;
+  lastFrameAt = now;
+  frames++;
+
+  const seen = new Set();
+
+  for (const t of msg.touches) {
+    seen.add(t.id);
+    const x = t.x * paint.width;
+    const y = t.y * paint.height;
+    const hue = hueFor(t.id);
+
+    if (t.phase === 'up') { strokes.delete(t.id); continue; }
+
+    const previous = strokes.get(t.id);
+    if (!previous || t.phase === 'down') {
+      strokes.set(t.id, { x, y, hue, width: 6 });
+      cornerTap(t.x, t.y);
+      continue;
+    }
+
+    // Width follows speed, inverted: a fast flick draws thin, a slow deliberate stroke
+    // draws fat. Pressure (depth into the touch band) scales the whole thing.
+    const dx = x - previous.x, dy = y - previous.y;
+    const speed = Math.hypot(dx, dy);
+    const target = (34 - Math.min(speed, 26)) * 0.55 * (0.45 + t.pressure);
+    const width = previous.width * 0.72 + target * 0.28;
+
+    pctx.strokeStyle = `hsl(${hue} 92% 62%)`;
+    pctx.lineWidth = width * dpr;
+    pctx.beginPath();
+    pctx.moveTo(previous.x, previous.y);
+    pctx.lineTo(x, y);
+    pctx.stroke();
+
+    if (speed > 1.2 && particles.length < 900) {
+      for (let i = 0; i < 2; i++) {
+        particles.push({
+          x, y, hue,
+          vx: dx * 0.16 + (Math.random() - 0.5) * 2.4,
+          vy: dy * 0.16 + (Math.random() - 0.5) * 2.4,
+          life: 1,
+        });
+      }
+    }
+
+    strokes.set(t.id, { x, y, hue, width });
+  }
+
+  for (const id of [...strokes.keys()]) if (!seen.has(id)) strokes.delete(id);
+  touchCount = strokes.size;
+}
+
+// ---------------------------------------------------------------- clear gesture
+let lastCorner = 0;
+function cornerTap(nx, ny) {
+  const inCorner = (nx < 0.11 || nx > 0.89) && (ny < 0.11 || ny > 0.89);
+  if (!inCorner) return;
+  const now = performance.now();
+  if (now - lastCorner < 600) {
+    pctx.clearRect(0, 0, paint.width, paint.height);
+    particles.length = 0;
+    lastCorner = 0;
+  } else {
+    lastCorner = now;
+  }
+}
+
+// ---------------------------------------------------------------- render loop
+function render() {
+  ctx.fillStyle = '#0a0a0c';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(paint, 0, 0);
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx; p.y += p.vy;
+    p.vx *= 0.94; p.vy = p.vy * 0.94 + 0.08;
+    p.life -= 0.022;
+    if (p.life <= 0) { particles.splice(i, 1); continue; }
+    ctx.fillStyle = `hsl(${p.hue} 95% 68% / ${p.life * 0.75})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 2.4 * p.life * dpr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Live cursor: a ring at each active contact, sized by pressure.
+  for (const [, s] of strokes) {
+    ctx.strokeStyle = `hsl(${s.hue} 95% 70% / .85)`;
+    ctx.lineWidth = 2 * dpr;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, (s.width * 0.85 + 13) * dpr, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  statsEl.textContent = touchCount
+    ? `${touchCount} touch${touchCount > 1 ? 'es' : ''} · ${fps.toFixed(0)} fps · ${frames} frames`
+    : `idle · ${frames} frames received`;
+  hud.classList.toggle('faded', touchCount > 0);
+
+  requestAnimationFrame(render);
+}
+render();
+
+// ---------------------------------------------------------------- connection
+// Reconnect forever: the server is expected to restart during tuning, and having to
+// reload the browser every time would be miserable at a live event.
+function connect() {
+  statusEl.textContent = 'connecting…';
+  const socket = new WebSocket(WS_URL);
+
+  socket.onopen = () => {
+    dot.className = 'dot on';
+    statusEl.textContent = `connected · ${WS_URL}`;
+  };
+  socket.onmessage = event => {
+    try { onFrame(JSON.parse(event.data)); } catch (e) { /* ignore a malformed frame */ }
+  };
+  socket.onclose = () => {
+    dot.className = 'dot off';
+    statusEl.textContent = 'disconnected — retrying';
+    strokes.clear();
+    setTimeout(connect, 1000);
+  };
+  socket.onerror = () => socket.close();
+}
+connect();
+</script>
+</body>
+</html>
