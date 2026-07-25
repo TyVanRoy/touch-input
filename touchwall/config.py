@@ -1,0 +1,175 @@
+"""Configuration loading.
+
+Every default here matches the values in config.yaml and the spec, so the pipeline runs
+correctly with no config file at all. That matters in the field: a corrupted or missing
+yaml degrades to sane behaviour rather than a stack trace.
+"""
+
+from __future__ import annotations
+
+from dataclasses import MISSING, Field, dataclass, field, fields, is_dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_CONFIG_PATH = REPO_ROOT / "config.yaml"
+CALIB_DIR = REPO_ROOT / "calib"
+RECORDINGS_DIR = REPO_ROOT / "recordings"
+
+
+@dataclass
+class DecimationConfig:
+    enabled: bool = False
+    magnitude: int = 2
+
+
+@dataclass
+class SpatialConfig:
+    enabled: bool = True
+    alpha: float = 0.5
+    delta: int = 20
+    magnitude: int = 2
+
+
+@dataclass
+class TemporalConfig:
+    enabled: bool = True
+    alpha: float = 0.4
+    delta: int = 20
+    persistence: int = 3
+
+
+@dataclass
+class HoleFillingConfig:
+    enabled: bool = True
+    mode: int = 1
+
+
+@dataclass
+class FiltersConfig:
+    decimation: DecimationConfig = field(default_factory=DecimationConfig)
+    disparity_domain: bool = True
+    spatial: SpatialConfig = field(default_factory=SpatialConfig)
+    temporal: TemporalConfig = field(default_factory=TemporalConfig)
+    hole_filling: HoleFillingConfig = field(default_factory=HoleFillingConfig)
+
+
+@dataclass
+class CameraConfig:
+    width: int = 848
+    height: int = 480
+    fps: int = 30
+    filters: FiltersConfig = field(default_factory=FiltersConfig)
+
+
+@dataclass
+class RansacConfig:
+    threshold_mm: float = 8.0
+    iterations: int = 200
+    sample_size: int = 5000
+
+
+@dataclass
+class SurfaceConfig:
+    model: str = "plane"  # plane | snapshot
+    calib_frames: int = 30
+    ransac: RansacConfig = field(default_factory=RansacConfig)
+    min_coverage: float = 0.70
+    roi: list[list[int]] | None = None
+
+
+@dataclass
+class HoverBandConfig:
+    enabled: bool = False
+    min_mm: float = 35.0
+    max_mm: float = 120.0
+
+
+@dataclass
+class TouchConfig:
+    t_min_mm: float = 8.0
+    t_max_mm: float = 35.0
+    area_min_px: int = 40
+    area_max_px: int = 1500
+    confirm_frames: int = 2
+    reject_border: bool = True
+    hover_band: HoverBandConfig = field(default_factory=HoverBandConfig)
+
+
+@dataclass
+class OneEuroConfig:
+    min_cutoff: float = 1.0
+    beta: float = 0.007
+
+
+@dataclass
+class TrackerConfig:
+    match_px: float = 40.0
+    coast_ms: float = 200.0
+    recover_px: float = 60.0
+    one_euro: OneEuroConfig = field(default_factory=OneEuroConfig)
+
+
+@dataclass
+class OutputsConfig:
+    tuio_port: int = 3333
+    ws_port: int = 8765
+
+
+@dataclass
+class UIConfig:
+    mode: str = "controller"  # controller | projector | combined
+    projector_display: int = 1
+    show_mask: bool = True
+    colormap: str = "jet"
+
+
+@dataclass
+class Config:
+    camera: CameraConfig = field(default_factory=CameraConfig)
+    surface: SurfaceConfig = field(default_factory=SurfaceConfig)
+    touch: TouchConfig = field(default_factory=TouchConfig)
+    tracker: TrackerConfig = field(default_factory=TrackerConfig)
+    outputs: OutputsConfig = field(default_factory=OutputsConfig)
+    ui: UIConfig = field(default_factory=UIConfig)
+
+    @classmethod
+    def load(cls, path: Path | str | None = None) -> "Config":
+        path = Path(path) if path is not None else DEFAULT_CONFIG_PATH
+        if not path.exists():
+            return cls()
+        with open(path, "r", encoding="utf-8") as handle:
+            data = yaml.safe_load(handle) or {}
+        return _build(cls, data)
+
+
+def _build(cls: type, data: Any) -> Any:
+    """Recursively construct a dataclass from nested dicts.
+
+    Unknown keys are ignored rather than fatal: an old config against new code should
+    still start, just without the new features.
+    """
+    if not isinstance(data, dict):
+        return cls()
+
+    kwargs: dict[str, Any] = {}
+    for f in fields(cls):
+        if f.name not in data:
+            continue
+        nested = _nested_dataclass(f)
+        kwargs[f.name] = _build(nested, data[f.name]) if nested else data[f.name]
+    return cls(**kwargs)
+
+
+def _nested_dataclass(f: Field) -> type | None:
+    """The dataclass type of a field, or None if it is a plain value.
+
+    Read off the default_factory rather than the annotation, because `from __future__
+    import annotations` turns f.type into a string.
+    """
+    if f.default_factory is MISSING:
+        return None
+    candidate = f.default_factory()
+    return type(candidate) if is_dataclass(candidate) else None

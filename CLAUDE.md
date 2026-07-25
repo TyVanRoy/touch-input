@@ -1,0 +1,101 @@
+# touchwall — agent orientation
+
+A standalone **touch server**: a RealSense depth camera aimed obliquely at any flat
+surface turns that surface into a multi-touch input device. Output is broadcast over
+standard protocols; demo apps are just clients. Classical CV only — no ML, no GPU.
+
+`docs/touch-input-pipeline-spec.md` is the source of truth for *what* to build. This file
+covers *how to work in the repo*. Deeper domain knowledge lives in
+`.claude/skills/touchwall/references/`.
+
+## Environment (Windows)
+
+There is no system Python on PATH — `python`/`python3` hit the Microsoft Store alias stub
+and fail. **Always use the venv interpreter explicitly:**
+
+```powershell
+.venv\Scripts\python.exe -m pytest
+.venv\Scripts\python.exe -m touchwall
+```
+
+Python 3.12.10 · numpy 2.5.1 · **OpenCV 5.0.0** · pyrealsense2 2.58.3 · pytest 9.1.1.
+Note OpenCV is a 5.x major, not the more common 4.x — check the docs for the right major
+if an API behaves unexpectedly.
+
+## Commands
+
+```powershell
+.venv\Scripts\python.exe tools\first_light.py              # hardware gate: run this first
+.venv\Scripts\python.exe -m touchwall                      # live pipeline
+.venv\Scripts\python.exe -m touchwall --mock recordings\empty-wall
+.venv\Scripts\python.exe -m touchwall --ui combined        # controller + surface side by side
+.venv\Scripts\python.exe tools\record_frames.py five-fingers --seconds 15
+.venv\Scripts\python.exe tools\replay.py five-fingers --headless   # no window, prints counts
+.venv\Scripts\python.exe tools\make_synthetic_recording.py --overwrite
+.venv\Scripts\python.exe -m pytest -q
+```
+
+## The development loop
+
+**Record once at the wall, then iterate offline.** Tuning against a live camera is
+irreproducible — you change a threshold and your hand is in a different place. Instead:
+
+1. `record_frames.py` a clip of the behaviour you care about.
+2. `replay.py <name> --headless` to get a number (touch counts per frame).
+3. Change thresholds in `config.yaml`, re-run, compare against identical frames.
+
+`tools/make_synthetic_recording.py` generates a hardware-free clip, so the whole pipeline
+is exercisable and testable with no camera attached.
+
+## Layout
+
+```
+touchwall/
+  capture.py            RealSenseCamera + MockCamera behind one protocol
+  detection.py          height map -> touch band -> blobs -> candidates
+  mapping.py            homography, camera pixels -> normalized [0..1] surface space
+  types.py              DepthFrame, Intrinsics, TouchCandidate, Touch  (stable contracts)
+  config.py             config.yaml -> nested dataclasses, spec defaults as fallbacks
+  main.py               pipeline wiring + the frame loop
+  calibration/plane.py  RANSAC plane fit -> per-pixel expected surface depth
+  ui/views.py           rendering: controller view, surface view
+  ui/app.py             windows, display modes, hotkeys, ROI editor
+tools/                  first_light, record_frames, replay, make_synthetic_recording
+tests/                  pytest; conftest.py has the synthetic scene builders
+calib/ recordings/ debug_dumps/    gitignored artifacts
+```
+
+## Invariants that are easy to break
+
+- **Depth `0` means "no measurement", not "0mm away."** Treated as a distance it looks
+  like an object jammed against the lens. Every stage must mask it out. This is the
+  single easiest way to invent ghost touches.
+- **Intrinsics come from the *processed* frame**, never the source stream profile. The
+  decimation filter changes resolution and therefore fx/fy/ppx/ppy. Getting this wrong
+  corrupts every deprojection and surfaces much later as a plane fit that won't converge.
+- **Calibration order: aim the camera → fit the plane → calibrate the homography.** The
+  plane depends only on camera pose; the homography depends on camera *and* projector.
+- **Recordings store raw `uint16`**, converted to millimetres on load via the recorded
+  `depth_scale`. Never hardcode 0.001 — it is per-device and a preset can change it.
+- **`SurfaceModel.border_ring` is a `cached_property`.** If you mutate `roi_mask`, evict
+  it (`model.__dict__.pop("border_ring", None)`) or detection uses a stale rim.
+- Keep the dataclasses in `types.py` stable — they are the seams that make stages
+  swappable.
+
+## Status
+
+Built: capture, plane calibration, detection, UI (3 display modes), mock/replay, tests.
+Milestones M0–M2 are met against synthetic data; M1–M2 await validation on a real wall.
+
+Not built yet: `tracker.py` (M3), `calibration/homography.py` (M4), `outputs/tuio.py`,
+`outputs/ws.py`, `demo/paint.html`. The projector arrives ~2026-08-01; until then the
+surface view uses a **provisional** mapping derived from the 4-corner ROI, which is a
+stand-in, not a calibration — see `mapping.py`.
+
+## Deviations from the spec, and why
+
+| Spec | Here | Reason |
+|---|---|---|
+| Build the mock camera first | Hardware first, mock built from real recordings | The camera was on hand; real stereo noise is what the thresholds must survive |
+| Flat `debug_view.py` | `ui/` package | Needed controller/projector/combined display modes while no projector exists |
+| decimation → spatial → temporal → hole-fill | Spatial+temporal wrapped in a disparity transform | Intel's recommended order; behaves better at finger edges. Toggle with `filters.disparity_domain` |

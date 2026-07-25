@@ -1,0 +1,17 @@
+# Calibration artifacts are rig-specific and regenerated in under a minute.
+calib/
+
+# Depth recordings are large binary blobs.
+recordings/
+
+# Frame bundles saved from the debug view with [s].
+debug_dumps/
+
+# Per-machine tool permissions, not project config.
+.claude/settings.local.json
+
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/

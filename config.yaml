@@ -1,0 +1,72 @@
+# Touch server configuration. Every tunable lives here -- see the field-tuning guide at
+# the bottom before reaching for the code.
+
+camera:
+  width: 848          # 848x480 is the best depth-quality mode on D455-class hardware
+  height: 480
+  fps: 30
+  filters:
+    # Reduces resolution. Off by default: it costs detail at fingertip scale, and it
+    # changes the intrinsics (capture.py handles that, but there is no reason to pay it).
+    decimation: {enabled: false, magnitude: 2}
+
+    # Intel's recommended chain runs spatial+temporal in the disparity domain, which
+    # behaves better at depth discontinuities -- i.e. at the edges of fingers.
+    # Set false to get the literal order from spec 2.2 for A/B comparison.
+    disparity_domain: true
+
+    spatial: {enabled: true, alpha: 0.5, delta: 20, magnitude: 2}
+
+    # The one that matters most. Raw stereo depth jitters frame to frame; this buys
+    # touch stability more cheaply than any amount of downstream filtering.
+    temporal: {enabled: true, alpha: 0.4, delta: 20, persistence: 3}
+
+    hole_filling: {enabled: true, mode: 1}
+
+surface:
+  model: plane        # plane | snapshot   (snapshot = raw median depth, for curved surfaces)
+  calib_frames: 30    # frames medianed when building the surface model
+  ransac:
+    threshold_mm: 8.0
+    iterations: 200
+    sample_size: 5000
+  min_coverage: 0.70  # warn if less than this fraction of the ROI fits the plane
+  roi: null           # polygon in depth-image pixels, set by pressing [r]; null = whole frame
+
+touch:
+  t_min_mm: 8         # below this is sensor noise and the surface itself
+  t_max_mm: 35        # above this is a hovering hand or a body, not a touch
+  area_min_px: 40     # fingertip scale at 848x480
+  area_max_px: 1500   # palm-edge scale
+  confirm_frames: 2   # consecutive frames before a touch is real (kills one-frame ghosts)
+  reject_border: true # drop blobs touching the ROI edge (arms crossing in from outside)
+  hover_band:
+    enabled: false
+    min_mm: 35
+    max_mm: 120
+
+tracker:
+  match_px: 40
+  coast_ms: 200       # how long a lost track survives before it emits "up"
+  recover_px: 60
+  one_euro: {min_cutoff: 1.0, beta: 0.007}
+
+outputs:
+  tuio_port: 3333
+  ws_port: 8765
+
+ui:
+  # controller -- laptop only, debug panels with the surface view inset (no projector)
+  # projector  -- debug on laptop, fullscreen surface view on the projector display
+  # combined   -- one window, debug and surface side by side
+  mode: controller
+  projector_display: 1   # monitor index for projector mode
+  show_mask: true        # overlay the touch-band mask on the depth colormap
+  colormap: jet
+
+# Field-tuning guide -- the two knobs that matter:
+#   Ghost touches / flicker      -> raise touch.t_min_mm, or raise touch.confirm_frames
+#   Touches drop while finger is down -> raise touch.t_max_mm slightly, raise
+#                                   tracker.coast_ms, check the temporal filter is on
+# Different surfaces genuinely need different bands (smooth drywall vs textured
+# concrete). Retuning is a 30-second edit here, by design.

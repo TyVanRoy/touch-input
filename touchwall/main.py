@@ -1,0 +1,287 @@
+"""Pipeline wiring and the main loop.
+
+    python -m touchwall                          live camera
+    python -m touchwall --mock recordings/x      replay a recording, no hardware
+    python -m touchwall --ui combined            debug and surface side by side
+
+The loop is instrumented per stage from the outset. The latency budget (spec section 5)
+is ~40ms server-side, and the only way to know whether it holds is to have measured it
+all along rather than reconstructing it at the end.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+import time
+from collections import deque
+from pathlib import Path
+
+import numpy as np
+
+from .calibration.plane import (
+    DEFAULT_SURFACE_PATH,
+    SurfaceModel,
+    build_surface_model,
+    load_surface,
+    median_depth,
+    roi_mask_from_polygon,
+)
+from .capture import MockCamera, open_camera
+from .config import REPO_ROOT, Config
+from .detection import detect
+from .mapping import Mapping, provisional_from_roi
+from .types import DepthFrame
+from .ui import UI, Action, FrameStats
+
+log = logging.getLogger("touchwall")
+
+DEBUG_DUMP_DIR = REPO_ROOT / "debug_dumps"
+
+
+class Pipeline:
+    """Holds the mutable state the loop and the hotkeys both touch."""
+
+    def __init__(self, config: Config, camera, source_label: str) -> None:
+        self.config = config
+        self.camera = camera
+        self.source_label = source_label
+
+        self.surface: SurfaceModel | None = None
+        self.mapping: Mapping | None = None
+        self.roi_polygon: list[list[int]] | None = None
+
+        self._load_existing_calibration()
+
+    # -- calibration ----------------------------------------------------------------
+
+    def _load_existing_calibration(self) -> None:
+        """Pick up whatever the last session left behind, if it still fits."""
+        surface = load_surface(DEFAULT_SURFACE_PATH, self.camera.intrinsics)
+        if surface is not None:
+            self.surface = surface
+            if surface.roi_mask is not None and self.config.surface.roi:
+                self.roi_polygon = self.config.surface.roi
+                self._rebuild_mapping()
+            ok, summary = surface.is_healthy(self.config.surface.min_coverage)
+            log.info("loaded surface model: %s", summary)
+        elif self.config.surface.roi:
+            self.roi_polygon = self.config.surface.roi
+            self._rebuild_mapping()
+
+    def recalibrate_plane(self, frames: list[np.ndarray]) -> None:
+        """Rebuild the surface model from a burst of frames of the clear surface."""
+        roi_mask = None
+        if self.roi_polygon:
+            roi_mask = roi_mask_from_polygon(self.roi_polygon, frames[0].shape)
+
+        median = median_depth(frames)
+        try:
+            self.surface = build_surface_model(
+                median, self.camera.intrinsics, self.config.surface, roi_mask
+            )
+        except RuntimeError as exc:
+            # A failed fit must not kill the server mid-event; keep the old model.
+            log.error("plane calibration failed: %s", exc)
+            return
+
+        ok, summary = self.surface.is_healthy(self.config.surface.min_coverage)
+        log.log(logging.INFO if ok else logging.WARNING, "plane calibration: %s", summary)
+        self.surface.save(DEFAULT_SURFACE_PATH)
+
+    def set_roi(self, polygon: list[list[int]], shape: tuple[int, int]) -> None:
+        self.roi_polygon = polygon
+        self._rebuild_mapping()
+
+        if self.surface is not None:
+            # Re-mask the existing model rather than forcing a full recalibration: the
+            # plane has not changed, only which part of it we care about.
+            mask = roi_mask_from_polygon(polygon, shape)
+            self.surface.roi_mask = mask
+            self.surface.valid = self.surface.valid & mask
+            self.surface.__dict__.pop("border_ring", None)  # cached; ROI just changed
+            self.surface.save(DEFAULT_SURFACE_PATH)
+
+        log.info("ROI set with %d corners", len(polygon))
+
+    def _rebuild_mapping(self) -> None:
+        if not self.roi_polygon:
+            return
+        mapping = provisional_from_roi(self.roi_polygon)
+        if mapping is not None:
+            self.mapping = mapping
+            log.info("provisional mapping built from the 4-corner ROI")
+        elif len(self.roi_polygon) != 4:
+            log.info(
+                "ROI has %d corners; the surface view needs exactly 4 to build a "
+                "provisional mapping",
+                len(self.roi_polygon),
+            )
+
+    # -- status ---------------------------------------------------------------------
+
+    def surface_status(self) -> tuple[str, bool]:
+        if self.surface is None:
+            return "NO SURFACE MODEL - press [p] on a clear surface", False
+        ok, summary = self.surface.is_healthy(self.config.surface.min_coverage)
+        return summary, ok
+
+    def mapping_status(self) -> str:
+        if self.mapping is None:
+            return "no mapping - draw a 4-corner ROI with [r]"
+        if self.mapping.provisional:
+            return "mapping: provisional (ROI quad)"
+        return f"mapping: calibrated, err {self.mapping.reprojection_error:.4f}"
+
+
+def save_debug_bundle(frame: DepthFrame, pipeline: Pipeline, detection) -> Path:
+    """Dump everything needed to reproduce this exact frame offline."""
+    DEBUG_DUMP_DIR.mkdir(parents=True, exist_ok=True)
+    path = DEBUG_DUMP_DIR / f"frame_{time.strftime('%Y%m%d_%H%M%S')}.npz"
+
+    payload = {
+        "depth_mm": frame.depth_mm,
+        "frame_idx": frame.frame_idx,
+        "t_min_mm": pipeline.config.touch.t_min_mm,
+        "t_max_mm": pipeline.config.touch.t_max_mm,
+        "candidates": np.array([c.cam_xy for c in detection.candidates], dtype=np.float32)
+        if detection and detection.candidates
+        else np.zeros((0, 2), dtype=np.float32),
+    }
+    if pipeline.surface is not None:
+        payload["d_surf"] = pipeline.surface.d_surf
+        payload["surface_valid"] = pipeline.surface.valid
+
+    np.savez_compressed(path, **payload)
+    log.info("saved debug bundle to %s", path)
+    return path
+
+
+def run(config: Config, mock_dir: str | None, ui_mode: str | None) -> int:
+    if ui_mode:
+        config.ui.mode = ui_mode
+
+    try:
+        camera = open_camera(config.camera, mock_dir)
+    except Exception as exc:  # noqa: BLE001 - report cleanly rather than traceback at the operator
+        log.error("could not open camera: %s", exc)
+        if mock_dir is None:
+            log.error("run 'python tools/first_light.py' to diagnose the hardware")
+        return 1
+
+    source = f"mock {Path(mock_dir).name}" if mock_dir else "camera"
+    pipeline = Pipeline(config, camera, source)
+    ui = UI(config.ui)
+
+    frame_times: deque[float] = deque(maxlen=30)
+    capture_ms = detect_ms = render_ms = 0.0
+
+    # Calibration needs a burst of frames, but they arrive one per loop iteration; when
+    # this is non-empty the loop is collecting rather than detecting.
+    collecting: list[np.ndarray] | None = None
+
+    log.info("running: %s, ui mode '%s'", source, config.ui.mode)
+    if pipeline.surface is None:
+        log.info("no surface model yet -- clear the surface and press [p]")
+
+    try:
+        last = time.perf_counter()
+        for frame in camera.frames():
+            now = time.perf_counter()
+            capture_ms = (now - last) * 1000.0
+            frame_times.append(now - last)
+            last = now
+
+            if collecting is not None:
+                collecting.append(frame.depth_mm)
+                if len(collecting) >= config.surface.calib_frames:
+                    pipeline.recalibrate_plane(collecting)
+                    collecting = None
+
+            detection = None
+            if pipeline.surface is not None and collecting is None:
+                started = time.perf_counter()
+                detection = detect(frame.depth_mm, pipeline.surface, config.touch)
+                detect_ms = (time.perf_counter() - started) * 1000.0
+
+            surface_summary, surface_ok = pipeline.surface_status()
+            extra = []
+            if collecting is not None:
+                extra.append(
+                    (
+                        f"CALIBRATING {len(collecting)}/{config.surface.calib_frames}"
+                        " - keep the surface clear",
+                        (0, 255, 255),
+                    )
+                )
+
+            stats = FrameStats(
+                fps=len(frame_times) / sum(frame_times) if sum(frame_times) > 0 else 0.0,
+                capture_ms=capture_ms,
+                detect_ms=detect_ms,
+                render_ms=render_ms,
+                touches=len(detection.touches) if detection else 0,
+                rejected=detection.rejected if detection else 0,
+                surface_summary=surface_summary,
+                surface_ok=surface_ok,
+                mapping_summary=pipeline.mapping_status(),
+                source=source,
+                extra=extra,
+            )
+
+            started = time.perf_counter()
+            event = ui.show(
+                depth_mm=frame.depth_mm,
+                detection=detection,
+                surface=pipeline.surface,
+                mapping=pipeline.mapping,
+                stats=stats,
+                t_min=config.touch.t_min_mm,
+                t_max=config.touch.t_max_mm,
+            )
+            render_ms = (time.perf_counter() - started) * 1000.0
+
+            if event.action == Action.QUIT:
+                break
+            if event.action == Action.RECALIBRATE_PLANE:
+                log.info("calibrating: keep the surface clear...")
+                collecting = []
+            elif event.action == Action.ROI_UPDATED and event.roi_polygon:
+                pipeline.set_roi(event.roi_polygon, frame.depth_mm.shape)
+            elif event.action == Action.SAVE_BUNDLE:
+                save_debug_bundle(frame, pipeline, detection)
+            elif event.action == Action.CALIBRATE_HOMOGRAPHY:
+                log.info("homography calibration arrives with the projector milestone")
+
+    except KeyboardInterrupt:
+        log.info("interrupted")
+    finally:
+        ui.close()
+        camera.close()
+
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="touchwall", description=__doc__)
+    parser.add_argument("--config", default=None, help="path to config.yaml")
+    parser.add_argument("--mock", default=None, help="replay a recordings/<name> directory")
+    parser.add_argument(
+        "--ui", default=None, choices=["controller", "projector", "combined"],
+        help="override the display mode from config",
+    )
+    parser.add_argument("--verbose", "-v", action="store_true")
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s  %(levelname)-7s %(name)s: %(message)s",
+        datefmt="%H:%M:%S",
+    )
+
+    return run(Config.load(args.config), args.mock, args.ui)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

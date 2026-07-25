@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "touchwall"
+version = "0.1.0"
+description = "Turns a RealSense depth camera aimed at a surface into projector-space multi-touch events"
+requires-python = ">=3.10"
+dependencies = [
+    "pyrealsense2>=2.58",
+    "numpy>=1.24",
+    "opencv-python>=4.8",
+    "pyyaml>=6.0",
+    "screeninfo>=0.8",
+    # Output protocols: wired up in the next milestone, pinned here so the environment
+    # does not need rebuilding when they land.
+    "python-osc>=1.8",
+    "websockets>=12.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.4"]
+
+[project.scripts]
+touchwall = "touchwall.main:main"
+
+[tool.setuptools.packages.find]
+include = ["touchwall*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
