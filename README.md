@@ -57,6 +57,9 @@ The camera has never enumerated on USB — that's the blocker for most of what r
 
 6. `calibration/homography.py` — the real 6–9 point routine. Deletes the provisional
    ROI-quad mapping, which is a stand-in and labelled as such in the UI.
+   **Cheaper than it looks:** `procedures.py` already has the touch-point plumbing —
+   hold/release gating, median-of-samples per target, degenerate-quad rejection. What is
+   missing is projected targets and `cv2.findHomography`, not a new state machine.
 7. `tools/measure.py` (M4.5) — jitter, accuracy field, line-trace lag, inter-operator
    spread. Its Test 3 is what would have caught the One-Euro lag problem on hardware.
 
@@ -67,6 +70,12 @@ The camera has never enumerated on USB — that's the blocker for most of what r
 9. Membrane: range-aware `t_dent_on`, for the same reason the rigid rig needed it.
 10. Capture is now the frame-loop bottleneck at ~33ms; render is down to ~14ms. Worth
     re-measuring the budget once real capture timings exist.
+11. **A doc-drift test.** Documentation has now gone stale twice — once on the tuning
+    knobs, once on the CLI — and both times it was caught by a hand-audit that happened to
+    be run. Assert instead: every value in the docs' tables matches `Config()`, every
+    argparse flag appears in `docs/operating-guide.md`, and every hotkey and MCP tool is
+    documented somewhere. Those checks have been run ad hoc and passed; nothing enforces
+    them. Roughly twenty minutes, and it converts a recurring manual chore into CI.
 
 ## Known gaps and cautions
 
