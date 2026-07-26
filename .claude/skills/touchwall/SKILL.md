@@ -34,6 +34,8 @@ Match the symptom, then read the reference file named.
 | Plane fit won't converge / poor coverage | Wrong intrinsics; non-flat surface; ROI includes floor | `references/geometry.md` |
 | Camera absent, slow, or full of holes | USB link speed; cable; surface material; sunlight | `references/hardware.md` |
 | Depth noisy frame to frame | Filter chain, especially temporal | `references/hardware.md` |
+| Window will not close / reopens itself | `cv2.imshow` recreates closed windows | `references/outputs-and-ui.md` |
+| A client receives nothing, or contacts flicker | Snapshot vs event stream; `file://` origin | `references/outputs-and-ui.md` |
 | Everything is subtly wrong after a change | Check the invariants in `CLAUDE.md` first | `CLAUDE.md` |
 
 ## Working rules
@@ -70,3 +72,5 @@ a missing config falls back to spec defaults. Preserve that behaviour.
   ray-plane intersection, the homography and why it's exact here.
 - `references/tuning.md` — symptom-to-knob playbook, calibration procedures, the
   acceptance tests per milestone, and the field drill.
+- `references/outputs-and-ui.md` — the WebSocket and TUIO contracts, why outputs get a
+  snapshot rather than the event stream, and the OpenCV HighGUI traps.

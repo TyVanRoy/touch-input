@@ -89,6 +89,10 @@ calib/ recordings/ debug_dumps/    gitignored artifacts
   flickers off and back on in every client.
 - **Broadcast happens before rendering in the frame loop.** That keeps the spec's
   touch-to-emit latency budget free of the debug UI's render cost. Don't reorder them.
+- **`cv2.imshow` silently recreates a window that has been closed.** So the frame loop
+  must call `UI.window_closed()` *before* drawing; otherwise clicking the title-bar X
+  reopens the window 33ms later in a loop that also defeats Task Manager's End Task
+  (which just sends `WM_CLOSE`). Never move that check after the `imshow` calls.
 - **`demo/paint.html` must be served over HTTP, not opened from disk.** Chrome and Edge
   treat a `file://` page as an opaque origin and block its WebSocket to localhost under
   Private Network Access. `demo_server.py` exists solely for this.

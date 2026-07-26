@@ -78,6 +78,7 @@ class UI:
         self._cursor: tuple[int, int] | None = None
 
         self._windows: list[str] = []
+        self._shown = False
         self._open_windows()
 
     # -- windows --------------------------------------------------------------------
@@ -122,6 +123,26 @@ class UI:
         except Exception as exc:  # noqa: BLE001 - screeninfo fails in odd ways per platform
             log.warning("could not place window on the projector display: %s", exc)
 
+    def window_closed(self) -> bool:
+        """Has the operator closed a window with its title-bar X?
+
+        This has to be asked *before* the next imshow, because cv2.imshow silently
+        recreates any window that does not exist. Without this check, closing the window
+        just makes it reappear on the next frame -- an unkillable loop that also defeats
+        Task Manager's End Task, since that sends WM_CLOSE and the loop reopens the
+        window before Windows gives up.
+        """
+        if not self._shown:
+            return False  # nothing has been displayed yet; nothing can have been closed
+
+        for window in self._windows:
+            try:
+                if cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) < 1:
+                    return True
+            except cv2.error:
+                return True  # the window handle is gone entirely
+        return False
+
     def close(self) -> None:
         for window in self._windows:
             try:
@@ -129,6 +150,15 @@ class UI:
             except cv2.error:
                 pass
         self._windows.clear()
+
+        try:
+            cv2.destroyAllWindows()
+            # HighGUI processes window teardown inside waitKey, so without pumping it a
+            # few times the windows can linger after the process thinks it has exited.
+            for _ in range(4):
+                cv2.waitKey(1)
+        except cv2.error:
+            pass
 
     # -- ROI editing ----------------------------------------------------------------
 
@@ -161,6 +191,11 @@ class UI:
         tracks: list | None = None,
     ) -> UIEvent:
         """Draw one frame and return whatever the operator asked for."""
+        # Ask before drawing: imshow below would recreate a window the operator just closed.
+        if self.window_closed():
+            log.info("window closed by the operator; shutting down")
+            return UIEvent(Action.QUIT)
+
         status = self._status_lines(stats)
 
         # While editing, the ROI being drawn takes precedence over the stored one.
@@ -195,6 +230,7 @@ class UI:
         else:  # controller
             cv2.imshow(CONTROLLER_WINDOW, _with_inset(controller, surface_image))
 
+        self._shown = True
         return self._handle_key(cv2.waitKey(1) & 0xFF)
 
     def _render_surface(self, detection, mapping, tracks=None) -> np.ndarray:
