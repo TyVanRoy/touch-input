@@ -124,13 +124,20 @@ Without hardware:
 
 ### First run
 
-1. Aim the camera at the surface.
-2. Clear the surface, press `[p]` — plane calibration. Want RMS <8mm, coverage >70%.
-3. Press `[r]` and click **four** corners of the active area, `[enter]` to accept.
-4. Touch the surface. Blobs appear in the controller view, points in the surface panel.
+1. Aim the camera at the surface and lock the mount.
+2. Mark the four corners of the active area on the surface — tape, chalk, whatever you can
+   find again by touch.
+3. **Press `[g]`** and follow the prompts: plane fit → idle check → touch each of the four
+   corners in turn.
+4. Touch the surface, or open the paint demo, to confirm.
 
-Hotkeys: `[p]` plane · `[r]` ROI · `[v]` depth/height view · `[m]` mask · `[s]` save
-frame bundle · `[q]` quit.
+`[c]` runs just the corner capture when the plane is still good. Corners are captured **by
+touching them**, which beats clicking them in an oblique depth image — it defines the
+reference points where the detector actually measures.
+
+Hotkeys: `[g]` guided calibration · `[c]` capture corners · `[p]` plane only · `[r]` ROI by
+mouse · `[v]` depth/height view · `[m]` mask · `[s]` save frame bundle · `[q]` quit.
+`[esc]` cancels a running procedure rather than quitting.
 
 **→ [`docs/operating-guide.md`](docs/operating-guide.md)** explains how to read the
 display, what every colour and marker means, and how to tune. Read that one if you are

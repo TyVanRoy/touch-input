@@ -71,6 +71,7 @@ touchwall/
   outputs/ws.py         WebSocket :8765, per-frame JSON (asyncio on a daemon thread)
   outputs/tuio.py       TUIO 1.1 /tuio/2Dcur over UDP :3333
   demo_server.py        static HTTP for demo/, so paint.html is not opened via file://
+  procedures.py         guided calibration: ordered steps, corners captured by touch
   commands.py           the control command surface: plain functions over a Pipeline
   control.py            loopback-only request/response channel; queues, never executes
   analysis.py           offline replay + threshold sweeps over recordings (no hardware)

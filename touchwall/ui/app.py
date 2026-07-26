@@ -37,6 +37,9 @@ class Action(str, Enum):
     ROI_UPDATED = "roi_updated"
     SAVE_BUNDLE = "save_bundle"
     CALIBRATE_HOMOGRAPHY = "calibrate_homography"
+    GUIDED_CALIBRATION = "guided_calibration"
+    CAPTURE_CORNERS = "capture_corners"
+    CANCEL_PROCEDURE = "cancel_procedure"
 
 
 @dataclass
@@ -79,6 +82,8 @@ class UI:
 
         self._windows: list[str] = []
         self._shown = False
+        # Set by the frame loop each frame; decides whether Esc cancels or quits.
+        self.procedure_running = False
         self._open_windows()
 
     # -- windows --------------------------------------------------------------------
@@ -284,9 +289,13 @@ class UI:
             lines.append((f"ROI: {len(self.roi_points)} corners placed", views.YELLOW))
             lines.append(("  click to add, right-click undo", views.YELLOW))
             lines.append(("  [enter] accept  [esc] cancel", views.YELLOW))
+        elif self.procedure_running:
+            lines.append(("", views.DIM))
+            lines.append(("[esc] cancel procedure", views.YELLOW))
         else:
             lines.append(("", views.DIM))
-            lines.append(("[p] plane  [r] roi  [v] view  [m] mask", views.DIM))
+            lines.append(("[g] guided calibration  [c] capture corners", views.DIM))
+            lines.append(("[p] plane  [r] roi (mouse)  [v] view  [m] mask", views.DIM))
             lines.append(("[s] save frame  [q] quit", views.DIM))
 
         return lines
@@ -312,8 +321,17 @@ class UI:
             return UIEvent()
 
         char = chr(key) if 32 <= key < 127 else ""
-        if char == "q" or key == 27:
+
+        # Esc cancels a running procedure rather than quitting: an operator with hands on
+        # the wall reaching for "stop this" must not take the whole server down.
+        if key == 27:
+            return UIEvent(Action.CANCEL_PROCEDURE if self.procedure_running else Action.QUIT)
+        if char == "q":
             return UIEvent(Action.QUIT)
+        if char == "g":
+            return UIEvent(Action.GUIDED_CALIBRATION)
+        if char == "c":
+            return UIEvent(Action.CAPTURE_CORNERS)
         if char == "p":
             return UIEvent(Action.RECALIBRATE_PLANE)
         if char == "h":

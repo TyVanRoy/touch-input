@@ -318,6 +318,56 @@ def set_roi(pipeline, params: dict) -> dict:
     }
 
 
+@command("start_procedure")
+def start_procedure(pipeline, params: dict) -> dict:
+    """Begin a guided calibration procedure.
+
+    Asynchronous by necessity: the steps wait on a human touching the surface. Start it,
+    then poll `procedure_status` and relay each prompt to whoever is at the wall.
+    """
+    from . import procedures
+
+    name = params.get("name") or "full_calibration"
+    if name not in procedures.BUILDERS:
+        raise CommandError(
+            f"unknown procedure {name!r}; known: {', '.join(sorted(procedures.BUILDERS))}"
+        )
+    if name == "capture_corners" and pipeline.surface is None:
+        raise CommandError(
+            "capture_corners needs an existing plane fit; run full_calibration instead, "
+            "or calibrate_plane first"
+        )
+
+    procedure = pipeline.start_procedure(name)
+    return {
+        "started": True,
+        **procedure.snapshot(),
+        "note": (
+            "This procedure waits on someone touching the surface. Poll procedure_status "
+            "and relay 'prompt' to the operator each time it changes."
+        ),
+    }
+
+
+@command("procedure_status")
+def procedure_status(pipeline, params: dict) -> dict:
+    """Where a running procedure has got to, and what it wants next."""
+    if pipeline.procedure is None:
+        return {
+            "running": False,
+            "note": "no procedure has been started in this session",
+        }
+    snapshot = pipeline.procedure.snapshot()
+    return {"running": snapshot["state"] == "running", **snapshot}
+
+
+@command("cancel_procedure")
+def cancel_procedure(pipeline, params: dict) -> dict:
+    was_running = pipeline.procedure is not None and not pipeline.procedure.finished
+    pipeline.cancel_procedure()
+    return {"cancelled": was_running}
+
+
 @command("save_bundle")
 def save_bundle(pipeline, params: dict) -> dict:
     path = pipeline.request_bundle()

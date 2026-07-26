@@ -58,20 +58,51 @@ and is the depth image mostly real measurements rather than holes.
 
 ## 2. First run on a real wall
 
-Order matters: **aim → plane → ROI → homography**. The plane fit depends only on where the
-camera is pointing; the homography depends on the camera *and* the projector. Move the
-camera and you redo both; move the projector and you redo only the homography.
+Order matters: **aim → plane → active area → homography**. The plane fit depends only on
+where the camera is pointing; the homography depends on the camera *and* the projector.
+Move the camera and you redo both; move the projector and you redo only the homography.
+
+### The guided way (recommended)
 
 1. **Aim the camera** at the surface and lock the mount down. A sagging clamp silently
    ruins the calibration later.
-2. **Clear the surface** completely — no hands, no props — and press **`[p]`**. It
-   captures 30 frames, about a second. Read the result in the status panel: you want
-   **RMS under 8mm and coverage above 70%**. Red means the fit failed its checks.
-3. **Press `[r]`** and click the corners of the active area, then `[enter]`. Use
-   **exactly four** where you can — that also produces the provisional mapping that makes
-   the surface view meaningful. Right-click or `[backspace]` undoes a corner, `[esc]`
-   cancels.
-4. **Touch the surface.** Contacts should appear immediately.
+2. **Mark the four corners** of the active area on the surface — tape, chalk, existing
+   architectural features, anything you can find again by touch.
+3. **Press `[g]`** and follow the on-screen prompts. It runs, in order:
+   - **Plane fit** — keep the surface clear. Fails with a reason if RMS is over 8mm or
+     coverage under 70%.
+   - **Idle check** — keeps watching a clear surface for ~2s and fails if false touches
+     get through, naming the threshold to raise. This is the M2 ghost check, done at the
+     cheapest possible moment rather than discovered mid-session.
+   - **Four corners** — touch each in the order prompted (top-left, top-right,
+     bottom-right, bottom-left), hold until it registers, then lift.
+4. **Touch the surface**, or open the paint demo, to confirm.
+
+`[esc]` cancels at any point. `[c]` runs just the corner capture, for when only the active
+area changed and the plane is still good.
+
+### Why touch the corners rather than click them
+
+`[c]` and `[g]` capture corners **by touching the surface**. `[r]` is the older path: you
+click them with the **mouse, in the depth image** on the laptop. Prefer touching, for two
+reasons:
+
+- It defines the corners where the detector actually measures. Detection reports the
+  centroid of a blob's closest-to-surface quartile, which sits slightly off the geometric
+  fingertip because of the oblique view. Corners defined by *detected touches* fold that
+  bias into the mapping instead of fighting it.
+- A wall is a skewed quadrilateral in an oblique depth view. Twenty pixels of click error
+  at the far edge is several centimetres of wall — precisely where the pixel footprint is
+  largest.
+
+`[r]` is still there for masking off an irregular region with more than four corners,
+which the touch path does not do.
+
+### The manual way
+
+`[p]` for the plane, then `[r]` and mouse-click corners, `[enter]` to accept. Right-click
+or `[backspace]` undoes a corner, `[esc]` cancels. Use **exactly four** corners where you
+can — that is what produces the provisional mapping.
 
 Calibration persists to `calib/surface.npz` and reloads on the next start.
 
@@ -170,8 +201,10 @@ correct — IDs are never recycled within a session, so each loop gets fresh IDs
 
 | Key | Action |
 |---|---|
-| `p` | Plane calibration (clear the surface first) |
-| `r` | Redraw the ROI |
+| `g` | **Guided calibration** — plane, idle check, four touched corners |
+| `c` | **Capture corners** by touch (needs an existing plane fit) |
+| `p` | Plane calibration only (clear the surface first) |
+| `r` | Redraw the ROI by mouse, in the depth image |
 | `v` | Toggle height / depth view |
 | `m` | Toggle the touch-band mask overlay |
 | `s` | Save a frame bundle to `debug_dumps/` for offline analysis |
@@ -180,6 +213,10 @@ correct — IDs are never recycled within a session, so each loop gets fresh IDs
 
 During ROI editing: click to add a corner, right-click or `[backspace]` to undo,
 `[enter]` to accept, `[esc]` to cancel. `[q]` does not quit while editing.
+
+**While a guided procedure runs, `[esc]` cancels the procedure rather than quitting** —
+someone with their hands on the wall reaching for "stop this" should not take the server
+down. `[q]` still quits.
 
 Closing the window with its X also exits cleanly.
 
@@ -339,7 +376,19 @@ the fastest way to tune: it scores a whole grid of threshold values against iden
 frames and ranks the tradeoff, which repeatedly editing `config.yaml` cannot do.
 
 **With the rig running:** `status`, `touches`, `diagnostics`, `get_live_config`,
-`set_live_config`, `calibrate_plane`, `set_roi`, `save_debug_bundle`, `stop_pipeline`.
+`set_live_config`, `calibrate_plane`, `set_roi`, `save_debug_bundle`, `stop_pipeline`, and
+the guided procedures — `start_calibration`, `calibration_status`, `cancel_calibration`.
+
+### Calibrating through an agent
+
+The same procedures `[g]` and `[c]` run are available over MCP, which suits the two-person
+case: one person at the wall with their hands on the surface, one at the laptop (or the
+person at the wall talking to an agent).
+
+The agent calls `start_calibration`, then polls `calibration_status` and **reads each
+`prompt` aloud** — the person touching corners cannot see the screen. `state` goes
+`running` → `done`, or `failed` with a `message` saying what to change. It is asynchronous
+by nature: the corner steps wait on a human, so it will not complete within one call.
 
 Three things to know before you use it at the wall:
 

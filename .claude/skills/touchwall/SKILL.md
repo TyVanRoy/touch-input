@@ -48,6 +48,7 @@ Match the symptom, then read the reference file named.
 | False touches on every bass hit | Baseline width, or a temporal model crept in | `references/membrane.md` |
 | Driving the rig from an agent; MCP tools | Control channel, command surface, sweeps | `references/mcp-and-control.md` |
 | Tuning thresholds against a recording | Use `sweep_thresholds`, not repeated live edits | `references/mcp-and-control.md` |
+| Calibrating a rig on an unfamiliar surface | Guided procedures; corners by touch, not mouse | `references/mcp-and-control.md` |
 | Everything is subtly wrong after a change | Check the invariants in `CLAUDE.md` first | `CLAUDE.md` |
 
 ## Working rules

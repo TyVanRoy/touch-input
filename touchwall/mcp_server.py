@@ -156,6 +156,46 @@ async def calibrate_plane(force: bool = False) -> dict:
 
 
 @mcp.tool()
+async def start_calibration(procedure: str = "full_calibration") -> dict:
+    """(live) Start a guided calibration procedure and return its first prompt.
+
+    Two procedures:
+
+      full_calibration  Plane fit, then an idle-surface check, then four touched corners.
+                        Use this on a fresh setup or after moving the camera.
+      capture_corners   Just the four corners. Needs an existing plane fit. Use this when
+                        only the active area changed.
+
+    **This is asynchronous and waits on a human.** The corner steps block until someone
+    touches the surface, so do not expect it to complete within this call. Start it, then
+    poll `calibration_status` and relay each `prompt` verbatim to the person at the wall —
+    they are holding a finger on a surface and cannot read the laptop.
+
+    Touching the corners is deliberately better than clicking them in the depth image: it
+    defines the reference points where the detector actually measures, so the detector's
+    own bias folds into the mapping instead of fighting it.
+    """
+    return await _call("start_procedure", {"name": procedure})
+
+
+@mcp.tool()
+async def calibration_status() -> dict:
+    """(live) Progress of a running calibration: current step, prompt, and results.
+
+    Poll this after `start_calibration`. `prompt` is what the operator needs to hear next.
+    `state` is running, done, failed, or cancelled — on failure, `message` explains what to
+    change, and `results` holds whatever steps did complete (plane RMS, idle-check counts).
+    """
+    return await _call("procedure_status")
+
+
+@mcp.tool()
+async def cancel_calibration() -> dict:
+    """(live) Abandon a running calibration. Anything already applied stays applied."""
+    return await _call("cancel_procedure")
+
+
+@mcp.tool()
 async def set_roi(polygon: list[list[int]]) -> dict:
     """(live) Set the region of interest from camera-pixel corners.
 

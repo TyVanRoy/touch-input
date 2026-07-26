@@ -50,6 +50,7 @@ that floods requests and never reads replies cannot starve the loop.
 | `status`, `touches`, `diagnostics` | Yes | Read-only |
 | `get_live_config`, `set_live_config` | Yes | Live edits; nothing written to `config.yaml` |
 | `calibrate_plane`, `set_roi`, `save_debug_bundle`, `stop_pipeline` | Yes | Mutating |
+| `start_calibration`, `calibration_status`, `cancel_calibration` | Yes | **Asynchronous** — wait on a human. See below |
 | `list_recordings`, `replay_recording`, `sweep_thresholds`, `get_file_config` | **No** | Work with no camera, no projector, no pipeline |
 
 The offline half is most of the value. Sweeps need nothing but a recording, which is
@@ -64,6 +65,49 @@ the noise model predicts ghosts cluster where the surface is furthest:
 - **Clustered in the far region** → the model is behaving; raise `range_aware.k_noise`.
 - **Uniform across all nine cells** → not a threshold problem. Suspect a stale plane fit,
   and note it also **falsifies the z² model** — write that up rather than tuning around it.
+
+## Guided calibration is asynchronous, and the prompts are for a human
+
+`start_calibration` begins a step machine in `procedures.py` and returns its first prompt.
+It does **not** complete within that call — the corner steps wait on somebody touching the
+surface. The loop is: start, then poll `calibration_status` and **relay each `prompt`
+verbatim**. The person capturing corners has their hands on a wall and cannot read a
+screen, so paraphrasing "touch the top-right corner" into something vaguer actively costs
+accuracy.
+
+Two procedures, sharing one state machine:
+
+| | Steps | Use when |
+|---|---|---|
+| `full_calibration` | plane fit → idle check → 4 corners | Fresh setup, or the camera moved |
+| `capture_corners` | 4 corners | Only the active area changed; plane still good |
+
+`state` is `running`, `done`, `failed` or `cancelled`. On `failed`, `message` names what to
+change — an unhealthy plane says re-aim, a failing idle check names `k_noise`. `results`
+holds whatever completed, so a failure part-way still tells you the plane RMS.
+
+**Corner capture is by touch, not by mouse.** That is deliberate: it defines the reference
+points where the detector actually measures, so the closest-quartile centroid's bias folds
+into the mapping rather than fighting it — the same argument the spec makes for calibrating
+the homography with the fingers that will use it. `set_roi` (mouse-clicked corners, or a
+polygon with more than four points) remains for masking an irregular region.
+
+The **idle check** folds the M2 ghost guarantee into calibration. It watches a supposedly
+clear surface for ~2s and fails if confirmed contacts exceed a small budget. Cheapest
+possible moment to discover the thresholds do not suit this surface.
+
+Three details that took a test each to get right, and would be easy to break:
+
+- **A held finger must be released before the next corner arms.** Without the release gate,
+  one long press marches through all four corners.
+- **Two contacts are refused with a message**, not silently resolved to one. Ambiguous
+  input should say so.
+- **A degenerate quad is rejected.** Four nearby points produce a mapping that magnifies
+  every error enormously, so the shortest edge and area are checked before it is applied.
+
+Procedures never block, never touch the camera, and ask for work through the same
+`request_*` hooks the commands use. A step that raises fails the *procedure*, not the frame
+loop.
 
 ## `calibrate_plane` is guarded, deliberately
 

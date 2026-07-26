@@ -51,6 +51,9 @@ log = logging.getLogger("touchwall")
 
 DEBUG_DUMP_DIR = REPO_ROOT / "debug_dumps"
 
+# Status-panel grey, imported once rather than reaching into the views module per frame.
+views_dim = (150, 150, 150)
+
 
 class Pipeline:
     """Holds the mutable state the loop and the hotkeys both touch."""
@@ -86,6 +89,7 @@ class Pipeline:
         self.calibration_requested = False
         self.bundle_requested = False
         self.shutdown_requested = False
+        self.procedure = None  # a running guided calibration, if any
 
         self._load_existing_calibration()
 
@@ -100,6 +104,19 @@ class Pipeline:
 
     def request_shutdown(self) -> None:
         self.shutdown_requested = True
+
+    def start_procedure(self, name: str):
+        """Begin a guided calibration. Replaces any procedure already running."""
+        from . import procedures
+
+        self.procedure = procedures.build(name)
+        log.info("procedure '%s' started: %s", name, self.procedure.step.prompt)
+        return self.procedure
+
+    def cancel_procedure(self) -> None:
+        if self.procedure is not None and not self.procedure.finished:
+            self.procedure.cancel()
+            log.info("procedure cancelled")
 
     def invalidate_caches(self) -> None:
         """Drop derived arrays after a config change.
@@ -370,6 +387,16 @@ def run(
                 map_touches(touches, pipeline.mapping)
                 track_ms = (time.perf_counter() - started) * 1000.0
 
+                # A running procedure sees the same detections the outputs do, plus how
+                # many contacts were newly confirmed this frame -- which is what its idle
+                # check counts.
+                if pipeline.procedure is not None and not pipeline.procedure.finished:
+                    pipeline.procedure.update(
+                        pipeline,
+                        detection,
+                        sum(1 for t in touches if t.phase == "down"),
+                    )
+
                 for touch in touches:
                     if touch.phase != "move":
                         log.debug(
@@ -387,6 +414,29 @@ def run(
 
             surface_summary, surface_ok = pipeline.surface_status()
             extra = []
+
+            # The procedure prompt is the most important thing on screen while one runs:
+            # the operator has their hands on the wall and is reading it, not the stats.
+            if pipeline.procedure is not None:
+                snap = pipeline.procedure.snapshot()
+                colour = {
+                    "running": (0, 255, 255),
+                    "done": (80, 255, 80),
+                    "failed": (60, 60, 255),
+                    "cancelled": (150, 150, 150),
+                }[snap["state"]]
+                extra.append(
+                    (
+                        f"[{snap['step_index']}/{snap['total_steps']}] {snap['prompt']}",
+                        colour,
+                    )
+                )
+                if snap["message"] and snap["state"] == "running":
+                    extra.append((f"  {snap['message']}", (60, 60, 255)))
+                if snap["state"] == "running":
+                    extra.append((f"  corners captured: {snap['corners_captured']}/4", views_dim))
+                    extra.append(("  [esc] cancel", views_dim))
+
             if collecting is not None:
                 extra.append(
                     (
@@ -454,6 +504,10 @@ def run(
                 extra=extra,
             )
 
+            ui.procedure_running = (
+                pipeline.procedure is not None and not pipeline.procedure.finished
+            )
+
             started = time.perf_counter()
             event = ui.show(
                 depth_mm=frame.depth_mm,
@@ -476,6 +530,15 @@ def run(
                 pipeline.set_roi(event.roi_polygon, frame.depth_mm.shape)
             elif event.action == Action.SAVE_BUNDLE:
                 save_debug_bundle(frame, pipeline, detection)
+            elif event.action == Action.GUIDED_CALIBRATION:
+                pipeline.start_procedure("full_calibration")
+            elif event.action == Action.CAPTURE_CORNERS:
+                if pipeline.surface is None:
+                    log.warning("capture corners needs a plane fit first -- press [p] or [g]")
+                else:
+                    pipeline.start_procedure("capture_corners")
+            elif event.action == Action.CANCEL_PROCEDURE:
+                pipeline.cancel_procedure()
             elif event.action == Action.CALIBRATE_HOMOGRAPHY:
                 log.info("homography calibration arrives with the projector milestone")
 

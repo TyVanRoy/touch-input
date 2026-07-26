@@ -100,7 +100,13 @@ number rather than guessing.
 
 ## Calibration procedures
 
-**Plane** (`[p]`, ~30 frames, about a second):
+**Guided (`[g]`, or `start_calibration` over MCP)** — the one to prefer. Runs plane fit →
+idle check → four touched corners, with pass/fail at each step. `[c]` runs just the corner
+capture when the plane is still good. Corners are captured **by touch**, which is more
+accurate than mouse-clicking them in an oblique depth image; see
+`references/mcp-and-control.md`.
+
+**Plane only** (`[p]`, ~30 frames, about a second):
 1. Clear the surface completely — no hands, no props.
 2. Press `[p]`. The overlay counts frames; keep clear until it finishes.
 3. Read the reported RMS and coverage. Want RMS <8mm and coverage >70%.
@@ -108,10 +114,11 @@ number rather than guessing.
 
 Depends only on camera pose. Re-run whenever the camera moves.
 
-**ROI** (`[r]`): click corners, `[enter]` to accept, right-click or `[backspace]` to
-undo, `[esc]` to cancel. Masks off the floor, ceiling, and people beside the wall —
-everything outside is ignored entirely. **Use exactly 4 corners** where you can: that also
-yields the provisional mapping for the surface view.
+**ROI by mouse** (`[r]`): click corners in the depth image, `[enter]` to accept,
+right-click or `[backspace]` to undo, `[esc]` to cancel. Masks off the floor, ceiling, and
+people beside the wall — everything outside is ignored entirely. **Use exactly 4 corners**
+where you can: that also yields the provisional mapping. Prefer `[c]` unless you need more
+than four corners to mask an irregular region.
 
 **Homography** (`[h]`): not built yet — arrives with the projector milestone. Touch each
 of K projected crosshairs; median of ~0.5s of contact per point; K=6–9. Warn above 0.01
