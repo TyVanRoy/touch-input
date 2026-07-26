@@ -1,6 +1,6 @@
 ---
 name: touchwall
-description: Domain knowledge for the touchwall depth-camera touch pipeline — RealSense/depth-sensing behaviour, the coordinate geometry (plane fitting, deprojection, homography), and the field-tuning playbook. Use when working on capture, calibration, detection, tracking, mapping or the operator UI in this repo; when touch detection misbehaves (ghost touches, dropped contacts, drifting positions, jittery blobs); when calibrating a plane or homography; when choosing or changing threshold values in config.yaml; or when diagnosing a RealSense camera that will not stream, streams slowly, or returns holes.
+description: Domain knowledge for the touchwall depth-camera touch pipeline — RealSense/depth-sensing behaviour, the coordinate geometry (plane fitting, deprojection, homography), the output protocols, the membrane (rear-fabric) rig, and the field-tuning playbook. Use when working on capture, calibration, detection, tracking, mapping, outputs or the operator UI in this repo; when touch detection misbehaves (ghost touches, dropped contacts, drifting positions, jittery blobs, laggy strokes); when calibrating a plane or homography; when choosing or changing threshold values in config.yaml; when the debug window will not close; when a TUIO or WebSocket client sees nothing; when working on the fabric/rear-projection rig or bass-induced false touches; or when diagnosing a RealSense camera that will not stream, streams slowly, or returns holes.
 ---
 
 # touchwall
@@ -11,15 +11,23 @@ commands. This skill is the domain knowledge that neither of those carries.
 
 ## The one-paragraph model
 
-Calibration builds `D_surf[u,v]` — the depth the camera *would* read at every pixel if
-nothing were in front of the surface. At runtime, `height = D_surf - depth` is how far
-each pixel sticks out toward the camera. A finger touching the wall is a small blob of
-pixels sitting 8–35mm proud of it. Everything else in the pipeline is bookkeeping:
-rejecting blobs that are the wrong size or shape, giving them stable identities across
-frames, and mapping their pixel positions into projector space.
+Calibration builds a **surface model**. At runtime it produces a **height field** — how far
+each pixel sticks out toward the camera — and a finger in contact is a small region of that
+field standing proud of the rest. Everything after is bookkeeping: rejecting regions of the
+wrong size or shape, giving them stable identities across frames, and mapping their pixel
+positions into projector space.
 
-That framing resolves most design questions. If a change doesn't make the height map
-more accurate or the blob selection more discriminating, it probably isn't worth making.
+The two rigs differ only in how the height field is produced, and `detection.py` is
+deliberately ignorant of which:
+
+- **`front_rigid`** — a plane fit gives `D_surf[u,v]`, and `height = D_surf - depth`. A
+  touch sits in a band whose ceiling is `t_max_mm` and whose floor is **per-pixel** by
+  default, derived from the depth-noise model (see `references/tuning.md`).
+- **`membrane_rear`** — the field is the deformation of fabric, spatially high-passed so
+  that the membrane moving as a whole cancels out (see `references/membrane.md`).
+
+That framing resolves most design questions. If a change doesn't make the height field more
+accurate or the region selection more discriminating, it probably isn't worth making.
 
 ## Diagnostic routing
 
@@ -36,6 +44,8 @@ Match the symptom, then read the reference file named.
 | Depth noisy frame to frame | Filter chain, especially temporal | `references/hardware.md` |
 | Window will not close / reopens itself | `cv2.imshow` recreates closed windows | `references/outputs-and-ui.md` |
 | A client receives nothing, or contacts flicker | Snapshot vs event stream; `file://` origin | `references/outputs-and-ui.md` |
+| Anything on the fabric / rear-projection rig | Spatial high-pass, dent detection, bass | `references/membrane.md` |
+| False touches on every bass hit | Baseline width, or a temporal model crept in | `references/membrane.md` |
 | Everything is subtly wrong after a change | Check the invariants in `CLAUDE.md` first | `CLAUDE.md` |
 
 ## Working rules
@@ -74,3 +84,5 @@ a missing config falls back to spec defaults. Preserve that behaviour.
   acceptance tests per milestone, and the field drill.
 - `references/outputs-and-ui.md` — the WebSocket and TUIO contracts, why outputs get a
   snapshot rather than the event stream, and the OpenCV HighGUI traps.
+- `references/membrane.md` — the rear-fabric rig: why bass and fingers separate by spatial
+  frequency, the measured tuning tables, and what has never been tested.

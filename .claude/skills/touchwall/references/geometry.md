@@ -106,3 +106,15 @@ lands; do not let its error get blamed on the tracker.
 
 `order_quad` normalizes corner winding (TL, TR, BR, BL) because operators click in
 whatever order they like, and inconsistent winding produces a mirrored or rotated surface.
+
+## The membrane rig's geometry, by contrast
+
+Worth knowing even if you never touch that rig, because it isolates which error terms come
+from the *oblique view* rather than from depth sensing generally. Viewing the surface
+face-on from behind removes the grazing-smear term entirely, makes the pixel footprint
+uniform across the whole surface, keeps range short and constant — so `sigma_z` no longer
+varies across the frame and range-aware thresholding becomes unnecessary — and leaves the
+homography nearly affine, which is much better conditioned to fit.
+
+Predicted localization is correspondingly better: sub-3mm, versus the front rig's 7–12mm
+absolute bias. See `references/membrane.md`.

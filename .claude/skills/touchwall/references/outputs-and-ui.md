@@ -101,7 +101,19 @@ The frame loop broadcasts **before** it renders. The spec's budget is camera cap
 emit, and the debug UI's render cost must not count against it. Do not reorder those two
 steps for tidiness.
 
-Render is currently the most expensive stage in the loop (tens of milliseconds in
-`combined` mode, against ~4ms for detection). That caps throughput and therefore how soon
-the next frame is captured, so it is worth attention before the field drill — but it does
-not inflate touch-to-emit latency.
+Render was once the most expensive stage — ~39ms in `combined` mode — and is now ~14ms,
+behind the ~33ms capture interval. Three changes got it there, and the lesson generalises to
+anything drawing over a full frame:
+
+- **Quantize and use a LUT** rather than colourizing by boolean region. Three masked
+  fancy-index writes over 400k pixels cost 26ms; one `cvtColor` + `cv2.LUT` costs 3.7ms and
+  is bit-identical. `cv2.LUT` on a 3-channel source maps each channel through its own
+  column, which is ~7x faster than numpy's `lut[index]` gather.
+- **Blend or scale the whole image, then `cv2.copyTo` under a mask.** Counterintuitively
+  this beats touching only the selected pixels: boolean indexing has to gather and scatter,
+  while `addWeighted` and `copyTo` run straight down contiguous memory. ROI dimming went
+  16.5ms to 1.8ms this way.
+- **Prefer `MORPH_RECT` to `MORPH_ELLIPSE`** where the shape does not matter. OpenCV
+  decomposes rectangular morphology into separable passes; at a 12px radius that is ~6x.
+
+Capture is now the bottleneck, which is the right place for it.

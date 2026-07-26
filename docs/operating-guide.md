@@ -112,9 +112,9 @@ blob with no bright marker on it is a contact the tracker is failing to pick up.
 ## 4. Reading the status panel
 
 ```
- 25.2 fps  89.1 ms/frame  [mock synthetic-touches]
-   capture 45.8  detect 4.2  track 0.2  render 38.9
- touches 5   blobs 5   rejected 0
+ 30.0 fps  52.0 ms/frame  [mock synthetic-touches]
+   capture 33.0  detect  4.9  track  0.1  render 13.8
+ touches 5   blobs 5   rejected 28
  plane RMS 0.5mm, 100% coverage
  mapping: provisional (ROI quad)
 ```
@@ -202,12 +202,44 @@ carries no pressure field; use the WebSocket if you need it.
 
 ## 9. Tuning
 
-Two knobs matter, both under `touch:` in `config.yaml`:
+### The threshold floor is per-pixel by default
 
-- **`t_min_mm`** (8) — the floor. Raise it to kill ghosts; too high and light contacts stop
-  registering. Set it from evidence: read the plane fit's **RMS** and clear it with margin.
-- **`t_max_mm`** (35) — the ceiling. Raise it if touches drop mid-press; too high and
-  hovering starts registering.
+`touch.threshold_mode` is **`range_aware`**, which means the touch band's floor is computed
+per pixel from the depth-noise model rather than taken from `t_min_mm`:
+
+```
+sigma_z(z)  = z^2 * subpixel_err / (fx * baseline)     # fx, baseline read from the device
+T_min[u,v]  = clamp(k_noise * sigma_z * temporal_gain, t_min_floor, t_min_ceiling)
+```
+
+Stereo noise grows with the *square* of distance, so on a wall viewed obliquely the far
+corners are several times noisier than the near edge and one number cannot suit both.
+
+**So in `range_aware` mode, editing `t_min_mm` does nothing.** The knobs are
+`touch.range_aware.k_noise` (how many sigma of margin), `t_min_floor` and `t_min_ceiling`.
+Set `threshold_mode: scalar` to go back to a single `t_min_mm` for the whole frame.
+
+Expect ghosts to appear **at the far end of the wall specifically**. If they are spread
+evenly across it, something else is wrong — most likely a stale plane fit.
+
+The area window scales as 1/z² alongside it, because the same fingertip covers far fewer
+pixels at the far end. `area_min_px`/`area_max_px` are quoted at
+`touch.range_aware.area_ref_mm`.
+
+> This is validated on synthetic data only, and that validation is partly circular — the
+> synthetic noise is generated from the same model the thresholds use. A 60-second
+> `empty-wall` recording on the real rig is what settles it.
+
+### The two knobs that still matter
+
+- **`t_max_mm`** (35) — the ceiling, and still a single number. Raise it if touches drop
+  mid-press; too high and hovering starts registering.
+- **`confirm_frames`** (2) — how many consecutive frames a blob must survive before it is
+  announced. This is what absorbs single-frame noise blobs, and it is the reason a handful
+  of raw ghost blobs never reach a client.
+
+In `scalar` mode, `t_min_mm` is the floor again: set it from the plane fit's reported
+**RMS** and clear it with margin.
 
 Different surfaces genuinely need different bands. Smooth drywall and textured concrete
 are not the same problem, and retuning is a 30-second config edit by design.
@@ -241,3 +273,39 @@ Full symptom-to-knob tables live in `.claude/skills/touchwall/references/tuning.
 | Surface view empty | No mapping | Press `[r]` and click **four** corners |
 | Plane fit unhealthy | Crooked aim, clutter, or a non-flat surface | Re-aim; draw an ROI excluding floor and ceiling |
 | Port already in use | A previous instance is still running | Close it, or pass `--no-outputs` |
+| Ghosts only at the far end | Expected; the noise floor rises with range | Raise `range_aware.k_noise`, or move the camera closer |
+| Ghosts spread evenly | *Not* a threshold problem | Recalibrate the plane with `[p]` |
+| Editing `t_min_mm` changes nothing | `threshold_mode` is `range_aware` | Tune `range_aware.*`, or switch to `scalar` |
+| Far-end touches ignored | `t_min_ceiling` clamping too hard at range | Move closer; the far band is genuinely narrow |
+
+---
+
+## 11. The membrane rig
+
+A second configuration exists in the code: `rig: membrane_rear`. Stretched fabric under
+tension, depth camera **behind** it viewing face-on, rear projection. A touch is a
+*deformation* — the finger dents the membrane toward the camera rather than crossing a
+plane in front of it.
+
+Switch with `rig: membrane_rear` in `config.yaml`. Calibration is the same gesture — clear
+the surface, press `[p]` — but it captures the relaxed membrane rather than fitting a
+plane, and saves to `calib/membrane.npz`.
+
+What differs for the operator:
+
+- **Pressure is real.** Dent depth is a physical quantity, not a position within a band.
+  `dent_full_scale_mm` is per-fabric and must be calibrated per install, since tension
+  varies every time the frame is assembled.
+- **Bass is the enemy.** Subwoofers make the whole membrane breathe. That is removed by
+  subtracting a spatially blurred copy of the deformation each frame, so global motion
+  cancels while a fingertip survives. `baseline_sigma_mm` controls the separation and is
+  the parameter to retune per fabric — it depends on the frame size and tension, which set
+  the membrane's mode wavelength.
+- **A margin of the frame edge is ignored**, because the blur cannot see past the boundary
+  and the estimate there is unreliable. On a real rig that margin is where the fabric meets
+  the frame anyway.
+- **No hover, no hands, no bodies.** The camera sees only the surface. Those tiers need the
+  front-facing rig; the two compose.
+
+> **Never tested on fabric.** Every claim above is validated against simulation only. See
+> `.claude/skills/touchwall/references/membrane.md` before working on it.

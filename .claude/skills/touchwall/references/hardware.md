@@ -38,6 +38,13 @@ with the camera, straight into the machine, no hubs.
 (usually 0.001, i.e. 1mm). A preset can change it. Never hardcode it — `capture.py` reads
 it at start and recordings store it in `meta.json`.
 
+**So is the stereo baseline.** `rs.option.stereo_baseline` reports it in millimetres, and
+`capture.py` stores it on `Intrinsics.baseline_m`. Range-aware thresholding needs it, since
+depth noise goes as `z² / (fx · baseline)`. It differs across D4xx models, so a hardcoded
+constant would skew the noise estimate everywhere — the same class of mistake as assuming
+the depth scale. Recordings persist it; ones made before this existed fall back to
+`touch.range_aware.assumed_baseline_m`.
+
 ## The post-processing chain
 
 Order matters. `capture.py::_build_filters` implements:
@@ -75,6 +82,18 @@ calibration begins.
 | Coverage <60% on a flat wall | Too far away, or aimed past the surface | Move closer; re-aim; draw an ROI |
 | Depth present but very noisy | Temporal filter off, or too far | Re-enable filters; reduce distance |
 | Camera vanishes mid-session | Cable strain, power | `RealSenseCamera` auto-reconnects and logs; fix the mount |
+
+## Membrane rig, before buying fabric
+
+If the rear-fabric rig is ever built, two hardware checks come first:
+
+- **Verify the membrane is IR-opaque.** Some fabrics transmit IR, in which case the camera
+  sees people through it and the rig's central advantage — structurally impossible
+  occlusion — evaporates. Test before committing to material.
+- **Position the camera off-axis from the rear projector** to avoid its hotspot.
+
+Stereo still needs texture, which the D456's projected IR pattern supplies on plain fabric.
+See `references/membrane.md`.
 
 ## Mounting
 
