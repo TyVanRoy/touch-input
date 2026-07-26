@@ -12,11 +12,70 @@ See `docs/touch-input-pipeline-spec.md` for the full technical spec.
 
 ## Status
 
-Working: capture, plane calibration, touch detection, tracking with stable IDs,
-TUIO + WebSocket outputs, the paint demo, operator UI, record/replay, 105 tests.
-Milestones M0–M3 met against synthetic data, pending validation on a real wall.
+**175 tests passing.** The whole pipeline runs end to end with no hardware.
 
-Not yet built: homography calibration (M4), which needs the projector.
+| Milestone | State |
+|---|---|
+| M0 mock pipeline | Done |
+| M1 plane calibration | Done — **synthetic only**, needs a real wall |
+| M2 detection | Done — **synthetic only**, needs a real wall |
+| M3 tracking | Done — **synthetic only**, needs a real wall |
+| M4 homography + paint demo | Client half done; calibration needs the projector |
+| M4.5 `measure.py` | Not started — needs the projector |
+| M5 field drill | Not started — needs hardware |
+| M6 latency audit | Instrumented throughout; not yet measured on real capture |
+| M7 `merge.py` | Not started — needs a second camera |
+| M8 membrane detector | Done on synthetic data |
+| M9 membrane on fabric | Not started — needs fabric |
+
+Built: capture, plane calibration, range-aware detection, tracking with stable IDs,
+TUIO + WebSocket outputs, the paint demo, a three-mode operator UI, record/replay, and a
+membrane (rear-fabric) rig validated against simulated bass.
+
+**Nothing has touched real hardware yet.** Every number below comes from synthetic data.
+
+## Next session
+
+The camera has never enumerated on USB — that's the blocker for most of what remains.
+
+**Needs the camera (in priority order)**
+
+1. `tools/first_light.py` — the hardware gate. Confirm USB 3.x, ~30fps, sane coverage.
+2. Record the corpus: `empty-wall` (60s), `single-finger`, `five-fingers`,
+   `hover-vs-touch`, `occlusion`. These become the regression fixtures.
+3. **Validate range-aware thresholding.** `test_no_ghosts_on_the_real_empty_wall` is
+   written and skipping until `recordings/empty-wall` exists. If real ghosts do *not*
+   cluster at the far end of the wall, the noise model is wrong and should be
+   reconsidered rather than retuned — see the note in `config.yaml`.
+4. Tune `t_min_mm` / area window against the actual surface, then M2's acceptance tests.
+5. Measure real touch-to-emit latency (M6).
+
+**Needs the projector (~2026-08-01)**
+
+6. `calibration/homography.py` — the real 6–9 point routine. Deletes the provisional
+   ROI-quad mapping, which is a stand-in and labelled as such in the UI.
+7. `tools/measure.py` (M4.5) — jitter, accuracy field, line-trace lag, inter-operator
+   spread. Its Test 3 is what would have caught the One-Euro lag problem on hardware.
+
+**Doable without hardware**
+
+8. Membrane: slow temporal adaptation for tension drift and sag, with live-track
+   neighbourhoods masked out so held touches don't dissolve into the baseline.
+9. Membrane: range-aware `t_dent_on`, for the same reason the rigid rig needed it.
+10. Capture is now the frame-loop bottleneck at ~33ms; render is down to ~14ms. Worth
+    re-measuring the budget once real capture timings exist.
+
+## Known gaps and cautions
+
+- **The range-aware validation is partly circular.** The synthetic noise is generated
+  from the same z² model the thresholds are derived from, so it tests the implementation,
+  not the physics. Real data is the arbiter.
+- **The surface view's mapping is provisional** until the projector arrives — four ROI
+  corners stretched to a unit square, accurate only to where you clicked.
+- **The membrane rig has never seen fabric.** Bass rejection, dent localization and the
+  pressure axis are all validated against simulation.
+- `t_dent_on_mm` and `t_min_mm` both have to clear the sensor noise floor, which grows as
+  z². Neither is safe to copy between installs at different camera distances.
 
 ## Try it right now, with no hardware
 

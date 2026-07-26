@@ -141,6 +141,54 @@ class TrackerConfig:
 
 
 @dataclass
+class MembraneConfig:
+    """The rear-fabric rig. See touchwall/membrane.py and addendum section 4."""
+
+    # Spatial high-pass width. Must be wide relative to a finger and narrow relative to a
+    # membrane resonance mode -- that separation is the whole basis of the rig.
+    #
+    # The addendum suggests 150-250mm; measured against a 20mm mode of ~1.9m wavelength
+    # with a 25mm finger dent, that is about twice too wide. Interior residual by sigma:
+    #
+    #   sigma   residual of a 20mm mode   dent retained
+    #    36mm            0.4 mm               71 %
+    #    72mm            1.4 mm               90 %
+    #    90mm            2.0 mm               92 %      <- default
+    #   200mm            8.4 mm               98 %      <- addendum's suggestion
+    #
+    # Below ~70mm the blur starts eating the finger; above ~120mm the bass leaks through.
+    # Retune per fabric: the right value depends on the mode wavelength, which depends on
+    # the frame size and tension.
+    baseline_sigma_mm: float = 90.0
+
+    # The baseline is unreliable within a blur radius of the frame edge, where the blur
+    # sees reflected data instead of membrane. Distrust that margin rather than raising
+    # the dent threshold everywhere to cover it.
+    edge_margin_sigmas: float = 1.5
+    smooth_px: float = 2.0
+
+    # Hysteresis: a dent must reach t_dent_on to register and fall below t_dent_off to
+    # release, which suppresses the fabric's ringing after a finger lifts.
+    #
+    # t_dent_on must clear the sensor noise floor with margin, exactly as t_min does on
+    # the rigid rig -- the spatial high-pass removes the membrane's motion but passes
+    # per-pixel stereo noise straight through. Measured at 1.5m with sd 2.3mm noise:
+    #
+    #   t_dent_on   false dents per 30 idle frames
+    #     4 mm            1389        <- 1.8 sigma. The addendum's implied figure.
+    #     6 mm              10
+    #     8 mm               0        <- ~3.5 sigma, default
+    #
+    # Scale it with range if the camera sits further back; noise grows as z^2.
+    t_dent_on_mm: float = 8.0
+    t_dent_off_mm: float = 5.0
+    nms_radius_px: int = 12
+    min_area_px: int = 20
+    reject_border: bool = True
+    dent_full_scale_mm: float = 25.0  # per-fabric; calibrate, never assume
+
+
+@dataclass
 class OutputsConfig:
     tuio_port: int = 3333
     ws_port: int = 8765
@@ -156,9 +204,16 @@ class UIConfig:
 
 @dataclass
 class Config:
+    # Which physical rig this config describes. Selects the surface model and detector;
+    # everything downstream of the height field is identical either way.
+    #   front_rigid   camera in front of a rigid wall, touch is an object in the band
+    #   membrane_rear camera behind tensioned fabric, touch is a deformation
+    rig: str = "front_rigid"
+
     camera: CameraConfig = field(default_factory=CameraConfig)
     surface: SurfaceConfig = field(default_factory=SurfaceConfig)
     touch: TouchConfig = field(default_factory=TouchConfig)
+    membrane: MembraneConfig = field(default_factory=MembraneConfig)
     tracker: TrackerConfig = field(default_factory=TrackerConfig)
     outputs: OutputsConfig = field(default_factory=OutputsConfig)
     ui: UIConfig = field(default_factory=UIConfig)

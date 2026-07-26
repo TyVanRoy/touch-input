@@ -1,6 +1,12 @@
 # Touch server configuration. Every tunable lives here -- see the field-tuning guide at
 # the bottom before reaching for the code.
 
+# Which physical rig this config describes. Selects the surface model and the detector;
+# everything downstream of the height field is identical either way.
+#   front_rigid    camera in front of a rigid wall, touch is an object in a depth band
+#   membrane_rear  camera behind tensioned fabric, touch is a deformation of it
+rig: front_rigid
+
 camera:
   width: 848          # 848x480 is the best depth-quality mode on D455-class hardware
   height: 480
@@ -75,6 +81,24 @@ touch:
     enabled: false
     min_mm: 35
     max_mm: 120
+
+# Only used when rig is membrane_rear. A touch here is a dent in stretched fabric, and
+# the hard problem is that subwoofers make the whole membrane breathe. Dents and breathing
+# are separated by SPATIAL frequency, not time: a membrane mode is metres wide, a fingertip
+# is centimetres. Validated on synthetic data only -- no fabric stretched yet.
+membrane:
+  baseline_sigma_mm: 90     # spatial high-pass width; see the table in touchwall/config.py
+  edge_margin_sigmas: 1.5   # distrust this much of the frame edge, where the blur sees nothing
+  smooth_px: 2.0
+  # Must clear the sensor noise floor with margin, as t_min does on the rigid rig: the
+  # spatial high-pass removes membrane motion but passes stereo noise straight through.
+  # At 1.5m with 2.3mm noise, 4mm gave 1389 false dents per 30 idle frames; 8mm gave 0.
+  t_dent_on_mm: 8.0         # hysteresis: reach this to register...
+  t_dent_off_mm: 5.0        # ...fall below this to release. Suppresses fabric ringing.
+  nms_radius_px: 12         # minimum separation between two distinct dents
+  min_area_px: 20
+  reject_border: true
+  dent_full_scale_mm: 25    # pressure = 1.0 at this dent depth. Per fabric -- calibrate it.
 
 tracker:
   match_px: 40        # how far a contact may move between frames and still be the same one

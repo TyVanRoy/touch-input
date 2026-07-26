@@ -125,9 +125,19 @@ def _distance(a: tuple[float, float], b: tuple[float, float]) -> float:
 class Tracker:
     """Turns a stream of unlabelled candidates into touches with stable identities."""
 
-    def __init__(self, config: TrackerConfig, touch_config: TouchConfig | None = None) -> None:
+    def __init__(
+        self,
+        config: TrackerConfig,
+        touch_config: TouchConfig | None = None,
+        pressure_fn=None,
+    ) -> None:
         self.config = config
         self.touch_config = touch_config or TouchConfig()
+        # How a candidate's measured depth becomes 0..1. The rigid rig reads position
+        # within the touch band; the membrane rig reads dent depth, which runs the other
+        # way -- deeper means harder. Injected rather than branched on rig type here,
+        # because the tracker has no business knowing what kind of surface it is watching.
+        self._pressure_fn = pressure_fn or self._band_pressure
         self.tracks: list[Track] = []
         self._next_id = 1
 
@@ -306,10 +316,15 @@ class Tracker:
         )
 
     def _pressure(self, height_mm: float) -> float:
+        return self._pressure_fn(height_mm)
+
+    def _band_pressure(self, height_mm: float) -> float:
         """Position within the touch band, as 0..1.
 
-        Not force -- a depth camera cannot measure that. It is how deep into the band the
-        contact sits, which behaves enough like pressure to drive stroke width.
+        Not force -- a rigid surface and a depth camera cannot measure that. It is how
+        deep into the band the contact sits, which behaves enough like pressure to drive
+        stroke width. The membrane rig can do better, because there the dent depth is a
+        real physical quantity.
         """
         low, high = self.touch_config.t_min_mm, self.touch_config.t_max_mm
         span = max(high - low, 1e-3)

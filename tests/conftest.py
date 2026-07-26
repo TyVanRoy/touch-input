@@ -86,6 +86,61 @@ def press(
     return out
 
 
+MEMBRANE_DISTANCE_MM = 1500.0
+
+
+@pytest.fixture
+def membrane_intrinsics() -> Intrinsics:
+    return Intrinsics(WIDTH, HEIGHT, 420.0, 420.0, WIDTH / 2, HEIGHT / 2, baseline_m=0.095)
+
+
+@pytest.fixture
+def flat_membrane(membrane_intrinsics) -> np.ndarray:
+    """A relaxed membrane viewed face-on -- the geometry that makes this rig attractive."""
+    return np.full((HEIGHT, WIDTH), MEMBRANE_DISTANCE_MM, dtype=np.float32)
+
+
+def bass_mode(
+    shape: tuple[int, int],
+    amplitude_mm: float = 20.0,
+    wavelengths: tuple[float, float] = (1.6, 1.1),
+    phase: float = 0.0,
+) -> np.ndarray:
+    """A low-spatial-frequency standing wave: the subwoofers moving the whole membrane.
+
+    Quoted in wavelengths *across the frame*, not in Hz. The temporal frequency of a bass
+    note is irrelevant here -- at 30fps we cannot sample 40-80Hz anyway, and would only
+    see it aliased. What matters is that the mode is spatially broad compared to a finger,
+    which is exactly what makes it separable.
+    """
+    height, width = shape
+    yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
+    return (
+        amplitude_mm
+        * np.sin(2 * np.pi * wavelengths[0] * xx / width + phase)
+        * np.cos(2 * np.pi * wavelengths[1] * yy / height + phase * 0.7)
+    ).astype(np.float32)
+
+
+def dent(
+    depth: np.ndarray,
+    center: tuple[int, int],
+    depth_mm: float = 12.0,
+    sigma_px: float = 7.0,
+) -> np.ndarray:
+    """A finger pressing into the membrane: a smooth gaussian bump toward the camera.
+
+    Smooth, not hard-edged, which is why the membrane rig needs a peak-fitting detector
+    rather than the rigid rig's blob centroid.
+    """
+    out = depth.copy()
+    yy, xx = np.mgrid[0 : depth.shape[0], 0 : depth.shape[1]].astype(np.float32)
+    bump = depth_mm * np.exp(
+        -(((xx - center[0]) ** 2 + (yy - center[1]) ** 2) / (2 * sigma_px**2))
+    )
+    return out - bump
+
+
 def press_wedge(
     depth: np.ndarray,
     center: tuple[int, int],

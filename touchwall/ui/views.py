@@ -10,6 +10,8 @@ will eventually display and which right now lives in a panel on the laptop.
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import cv2
 import numpy as np
 
@@ -78,45 +80,103 @@ def colorize_depth(
     return image
 
 
+# The height view is quantized through a lookup table rather than colourized by boolean
+# region. Masked fancy-indexing over 400k pixels, three regions per frame, cost ~26ms; one
+# LUT take costs about two. The window is generous at both ends so nothing clips visibly.
+_HEIGHT_LUT_MIN_MM = -30.0
+_HEIGHT_LUT_MAX_MM = 220.0
+
+
+@lru_cache(maxsize=8)
+def _height_lut(key: tuple[float, float]) -> np.ndarray:
+    """256-entry BGR ramp for the height view, cached per threshold pair."""
+    t_min, t_max = key
+    heights = np.linspace(_HEIGHT_LUT_MIN_MM, _HEIGHT_LUT_MAX_MM, 256, dtype=np.float32)
+    lut = np.zeros((256, 3), dtype=np.uint8)
+
+    # At or below the surface: near-black. Not interesting, and it is most of the frame.
+    lut[heights <= t_min] = (35, 30, 28)
+
+    # In the touch band: ramped, so you can see where within the band a contact sits.
+    in_band = (heights > t_min) & (heights < t_max)
+    if np.any(in_band):
+        position = (heights[in_band] - t_min) / max(t_max - t_min, 1e-3)
+        lut[in_band] = cv2.applyColorMap(
+            (position * 255).astype(np.uint8).reshape(-1, 1), cv2.COLORMAP_AUTUMN
+        ).reshape(-1, 3)
+
+    # Above the band: hovering hands, arms, bodies. Cool and dim, present but secondary.
+    above = heights >= t_max
+    if np.any(above):
+        far = np.clip((heights[above] - t_max) / 300.0, 0, 1)
+        lut[above] = np.stack(
+            [90 + 100 * far, 60 + 40 * far, 40 + 20 * far], axis=-1
+        ).astype(np.uint8)
+
+    # Shaped for cv2.LUT, which maps each channel of a 3-channel source through its own
+    # column. Applying it that way is ~7x faster than numpy's lut[index] gather and
+    # produces bit-identical output.
+    return lut.reshape(256, 1, 3)
+
+
+def _lut_key(t_min: float, t_max: float) -> tuple[float, float]:
+    """Round so that float drift in the config cannot defeat the cache."""
+    return (round(float(t_min), 3), round(float(t_max), 3))
+
+
 def colorize_height(height_mm: np.ndarray, t_min: float, t_max: float) -> np.ndarray:
     """Height above the surface, banded so the touch shell is unmistakable.
 
     This is usually the more useful view when tuning: it shows directly what the
     thresholds are cutting, instead of leaving you to infer it from the raw depth.
     """
-    image = np.zeros((*height_mm.shape, 3), dtype=np.uint8)
-
-    # Everything at or below the surface: near-black, it is not interesting.
-    image[height_mm <= t_min] = (35, 30, 28)
-
-    # The touch band, ramped so you can see where within the band a contact sits.
-    in_band = (height_mm > t_min) & (height_mm < t_max)
-    if np.any(in_band):
-        depth_in_band = (height_mm[in_band] - t_min) / max(t_max - t_min, 1e-3)
-        ramp = cv2.applyColorMap(
-            (depth_in_band * 255).astype(np.uint8).reshape(-1, 1), cv2.COLORMAP_AUTUMN
-        ).reshape(-1, 3)
-        image[in_band] = ramp
-
-    # Above the band: hovering hands, arms, bodies. Cool and dim, present but secondary.
-    above = height_mm >= t_max
-    if np.any(above):
-        far = np.clip((height_mm[above] - t_max) / 300.0, 0, 1)
-        image[above] = np.stack(
-            [(90 + 100 * far), (60 + 40 * far), (40 + 20 * far)], axis=-1
-        ).astype(np.uint8)
-
-    return image
+    span = _HEIGHT_LUT_MAX_MM - _HEIGHT_LUT_MIN_MM
+    index = np.clip(
+        (height_mm - _HEIGHT_LUT_MIN_MM) * (255.0 / span), 0, 255
+    ).astype(np.uint8)
+    return cv2.LUT(cv2.cvtColor(index, cv2.COLOR_GRAY2BGR), _height_lut(_lut_key(t_min, t_max)))
 
 
 def overlay_mask(image: np.ndarray, mask: np.ndarray, color=MAGENTA, alpha: float = 0.45) -> np.ndarray:
-    """Tint the pixels a mask selects, without hiding what is underneath."""
-    if mask is None or not np.any(mask):
+    """Tint the pixels a mask selects, without hiding what is underneath.
+
+    Blends the whole image and then copies back only under the mask. Counterintuitively
+    that beats blending just the selected pixels: boolean fancy-indexing has to gather and
+    scatter, while addWeighted and copyTo run straight down contiguous memory.
+    """
+    if mask is None:
         return image
-    selected = mask.astype(bool)
-    tint = np.array(color, dtype=np.float32)
-    region = image[selected].astype(np.float32)
-    image[selected] = (region * (1 - alpha) + tint * alpha).astype(np.uint8)
+
+    mask_u8 = mask if mask.dtype == np.uint8 else mask.astype(np.uint8)
+    if not mask_u8.any():
+        return image
+
+    tinted = cv2.addWeighted(image, 1.0 - alpha, _solid(image.shape, color), alpha, 0.0)
+    cv2.copyTo(tinted, mask_u8, image)
+    return image
+
+
+@lru_cache(maxsize=16)
+def _solid_cached(shape: tuple[int, int, int], color: tuple[int, int, int]) -> np.ndarray:
+    return np.full(shape, color, dtype=np.uint8)
+
+
+def _solid(shape, color) -> np.ndarray:
+    return _solid_cached(tuple(shape), tuple(color))
+
+
+def dim_outside(image: np.ndarray, roi_mask: np.ndarray | None, factor: float = 0.35) -> np.ndarray:
+    """Darken everything outside the ROI, so a wrong ROI looks wrong.
+
+    Same trick as overlay_mask, and for the same reason: scaling the whole image then
+    copying back under a mask is several times faster than indexing the region.
+    """
+    if roi_mask is None:
+        return image
+
+    outside = (~roi_mask).astype(np.uint8) if roi_mask.dtype == bool else (roi_mask == 0).astype(np.uint8)
+    dimmed = cv2.convertScaleAbs(image, alpha=factor, beta=0.0)
+    cv2.copyTo(dimmed, outside, image)
     return image
 
 
@@ -263,10 +323,9 @@ def render_controller(
     if show_mask and detection is not None and detection.touch_mask is not None:
         overlay_mask(image, detection.touch_mask, MAGENTA, 0.40)
 
-    if surface is not None and surface.roi_mask is not None:
+    if surface is not None:
         # Dim everything the pipeline is ignoring, so an ROI that is wrong looks wrong.
-        outside = ~surface.roi_mask
-        image[outside] = (image[outside] * 0.35).astype(np.uint8)
+        dim_outside(image, surface.roi_mask)
 
     draw_roi(image, roi_polygon, closed=not roi_in_progress)
 

@@ -65,6 +65,7 @@ touchwall/
   capture.py            RealSenseCamera + MockCamera behind one protocol
   detection.py          height map -> touch band -> blobs -> candidates
   tracker.py            greedy NN matching, One-Euro smoothing, coasting -> stable IDs
+  membrane.py           the rear-fabric rig: spatial high-pass + peak-fitting dent detector
   mapping.py            homography, camera pixels -> normalized [0..1] surface space
   outputs/ws.py         WebSocket :8765, per-frame JSON (asyncio on a daemon thread)
   outputs/tuio.py       TUIO 1.1 /tuio/2Dcur over UDP :3333
@@ -125,17 +126,21 @@ calib/ recordings/ debug_dumps/    gitignored artifacts
 
 ## Status
 
-Built: capture, plane calibration, detection, tracking, TUIO + WebSocket outputs, the
-paint demo, UI (3 display modes), mock/replay, 105 tests. Milestones M0–M3 are met
-against synthetic data; M1–M3 await validation on a real wall.
+Built: capture, plane calibration, range-aware detection, tracking, TUIO + WebSocket
+outputs, the paint demo, UI (3 display modes), mock/replay, the membrane rig, 175 tests.
+M0–M3 and M8 are met **against synthetic data only**. Nothing has touched real hardware.
 
-Not built yet: `calibration/homography.py` (M4 — needs the projector). The rest of M4's
-client half is done: `python -m touchwall --mock recordings/synthetic-touches` serves a
-working paint demo at http://127.0.0.1:8080/paint.html.
+See the README for the milestone table and the prioritized next-session list.
 
-The projector arrives ~2026-08-01; until then the
-surface view uses a **provisional** mapping derived from the 4-corner ROI, which is a
-stand-in, not a calibration — see `mapping.py`.
+Two things to hold in mind when picking up work here:
+
+- **No number in this repo comes from a real camera yet.** The range-aware threshold
+  validation is partly circular (synthetic noise generated from the same model the
+  thresholds use), and the membrane rig has never seen fabric. Treat both as plausible,
+  not proven, and let real recordings arbitrate.
+- The projector arrives ~2026-08-01; until then the surface view uses a **provisional**
+  mapping derived from the 4-corner ROI, which is a stand-in, not a calibration — see
+  `mapping.py`.
 
 ## Deviations from the spec, and why
 

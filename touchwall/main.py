@@ -33,6 +33,13 @@ from .config import REPO_ROOT, Config
 from .demo_server import DemoServer
 from .detection import detect
 from .mapping import Mapping, map_touches, provisional_from_roi
+from .membrane import (
+    DEFAULT_MEMBRANE_PATH,
+    build_membrane_surface,
+    dent_pressure,
+    detect_dents,
+    load_membrane_surface,
+)
 from .outputs import Broadcaster, TuioOutput, WebSocketOutput
 from .tracker import Tracker
 from .types import DepthFrame
@@ -54,15 +61,47 @@ class Pipeline:
         self.surface: SurfaceModel | None = None
         self.mapping: Mapping | None = None
         self.roi_polygon: list[list[int]] | None = None
-        self.tracker = Tracker(config.tracker, config.touch)
+        self.membrane_rig = config.rig == "membrane_rear"
+
+        self.tracker = Tracker(
+            config.tracker,
+            config.touch,
+            # Dent depth is a real pressure axis and runs the opposite way to band
+            # position, so the two rigs need different mappings to 0..1.
+            pressure_fn=(lambda mm: dent_pressure(mm, config.membrane))
+            if self.membrane_rig
+            else None,
+        )
+
+        if self.membrane_rig:
+            log.info("rig: membrane_rear -- touch is a deformation, not an object")
 
         self._load_existing_calibration()
 
+    def detect_frame(self, depth_mm):
+        """Run whichever detector this rig uses.
+
+        Both produce the same TouchCandidate contract, so everything downstream --
+        tracking, mapping, outputs, the UI -- is identical either way.
+        """
+        if self.membrane_rig:
+            return detect_dents(depth_mm, self.surface, self.config.membrane)
+        return detect(depth_mm, self.surface, self.config.touch)
+
     # -- calibration ----------------------------------------------------------------
+
+    @property
+    def calib_path(self) -> Path:
+        return DEFAULT_MEMBRANE_PATH if self.membrane_rig else DEFAULT_SURFACE_PATH
 
     def _load_existing_calibration(self) -> None:
         """Pick up whatever the last session left behind, if it still fits."""
-        surface = load_surface(DEFAULT_SURFACE_PATH, self.camera.intrinsics)
+        if self.membrane_rig:
+            surface = load_membrane_surface(
+                self.config.membrane, DEFAULT_MEMBRANE_PATH, self.camera.intrinsics
+            )
+        else:
+            surface = load_surface(DEFAULT_SURFACE_PATH, self.camera.intrinsics)
         if surface is not None:
             self.surface = surface
             if surface.roi_mask is not None and self.config.surface.roi:
@@ -82,9 +121,16 @@ class Pipeline:
 
         median = median_depth(frames)
         try:
-            self.surface = build_surface_model(
-                median, self.camera.intrinsics, self.config.surface, roi_mask
-            )
+            if self.membrane_rig:
+                # No plane fit: the relaxed membrane is the reference, and its per-frame
+                # baseline is recomputed spatially rather than assumed flat.
+                self.surface = build_membrane_surface(
+                    median, self.camera.intrinsics, self.config.membrane, roi_mask
+                )
+            else:
+                self.surface = build_surface_model(
+                    median, self.camera.intrinsics, self.config.surface, roi_mask
+                )
         except RuntimeError as exc:
             # A failed fit must not kill the server mid-event; keep the old model.
             log.error("plane calibration failed: %s", exc)
@@ -92,7 +138,7 @@ class Pipeline:
 
         ok, summary = self.surface.is_healthy(self.config.surface.min_coverage)
         log.log(logging.INFO if ok else logging.WARNING, "plane calibration: %s", summary)
-        self.surface.save(DEFAULT_SURFACE_PATH)
+        self.surface.save(self.calib_path)
 
         # Heights are now measured against a different surface, so every live track is
         # based on stale geometry. Starting clean beats emitting a burst of spurious
@@ -110,7 +156,7 @@ class Pipeline:
             self.surface.roi_mask = mask
             self.surface.valid = self.surface.valid & mask
             self.surface.__dict__.pop("border_ring", None)  # cached; ROI just changed
-            self.surface.save(DEFAULT_SURFACE_PATH)
+            self.surface.save(self.calib_path)
 
         log.info("ROI set with %d corners", len(polygon))
 
@@ -273,7 +319,7 @@ def run(
             touches = []
             if pipeline.surface is not None and collecting is None:
                 started = time.perf_counter()
-                detection = detect(frame.depth_mm, pipeline.surface, config.touch)
+                detection = pipeline.detect_frame(frame.depth_mm)
                 detect_ms = (time.perf_counter() - started) * 1000.0
 
                 started = time.perf_counter()
