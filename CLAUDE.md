@@ -43,6 +43,7 @@ if an API behaves unexpectedly.
 .venv\Scripts\python.exe tools\record_frames.py five-fingers --seconds 15
 .venv\Scripts\python.exe tools\replay.py five-fingers --headless   # no window, prints counts
 .venv\Scripts\python.exe tools\make_synthetic_recording.py --overwrite
+.venv\Scripts\python.exe -m touchwall.mcp_server            # MCP server (rig in another terminal)
 .venv\Scripts\python.exe -m pytest -q
 ```
 

@@ -43,7 +43,12 @@ and is the depth image mostly real measurements rather than holes.
 | `--ui projector` | Controller on the laptop, fullscreen surface on display 2 |
 | `--no-outputs` | Do not start the TUIO/WebSocket servers |
 | `--no-demo` | Do not serve `demo/paint.html` |
-| `-v` | Verbose; logs every touch down and up |
+| `--demo-port N` | Port for the demo HTTP server (default 8080) |
+| `--no-control` | Do not open the agent control channel (see §12) |
+| `--control-port N` | Control channel port (default 8766, loopback only) |
+| `--control-token S` | Require this token on control requests, for a shared machine |
+| `--config PATH` | Use a different config file |
+| `-v`, `--verbose` | Verbose; logs every touch down and up |
 
 > **Do not double-click `demo/paint.html`.** Browsers block WebSocket connections from
 > `file://` pages to localhost, so the demo will sit on "connecting" forever while the
@@ -277,6 +282,9 @@ Full symptom-to-knob tables live in `.claude/skills/touchwall/references/tuning.
 | Ghosts spread evenly | *Not* a threshold problem | Recalibrate the plane with `[p]` |
 | Editing `t_min_mm` changes nothing | `threshold_mode` is `range_aware` | Tune `range_aware.*`, or switch to `scalar` |
 | Far-end touches ignored | `t_min_ceiling` clamping too hard at range | Move closer; the far band is genuinely narrow |
+| Agent reports `not_running` | The pipeline isn't up, or `--no-control` was passed | Start `python -m touchwall`; offline tools work regardless |
+| Live config change didn't take effect | It's a startup-only path | Check `restart_required` in the reply; restart the rig |
+| Config edits vanished on restart | `set_live_config` never writes the file | Edit `config.yaml` to persist |
 
 ---
 
@@ -309,3 +317,37 @@ What differs for the operator:
 
 > **Never tested on fabric.** Every claim above is validated against simulation only. See
 > `.claude/skills/touchwall/references/membrane.md` before working on it.
+
+---
+
+## 12. Driving it from an agent
+
+The rig opens a control channel on `127.0.0.1:8766` and an MCP server exposes it, so you
+can ask an agent to diagnose and tune instead of memorising hotkeys:
+
+```powershell
+.venv\Scripts\python.exe -m touchwall --mock recordings\synthetic-touches   # terminal 1
+.venv\Scripts\python.exe -m touchwall.mcp_server                            # terminal 2
+```
+
+`.mcp.json` in the repo root registers it with Claude Code. Then ask things like *"why am
+I getting ghost touches?"* or *"sweep k_noise from 2 to 3 against the empty-wall clip."*
+
+**Useful without the rig running at all** — no camera, no projector, no pipeline:
+`list_recordings`, `replay_recording`, `sweep_thresholds`, `get_file_config`. The sweep is
+the fastest way to tune: it scores a whole grid of threshold values against identical
+frames and ranks the tradeoff, which repeatedly editing `config.yaml` cannot do.
+
+**With the rig running:** `status`, `touches`, `diagnostics`, `get_live_config`,
+`set_live_config`, `calibrate_plane`, `set_roi`, `save_debug_bundle`, `stop_pipeline`.
+
+Three things to know before you use it at the wall:
+
+- **The control channel is loopback-only and refuses to bind anything else.** It can
+  recalibrate the rig, so at an event on venue wifi an open control port is somebody
+  stopping the show. Tunnel over SSH if you need it remotely, add `--control-token` on a
+  shared machine, or `--no-control` to switch it off.
+- **`set_live_config` does not write `config.yaml`.** Edits apply from the next frame and
+  vanish on restart. Persist anything you want to keep by editing the file yourself.
+- **`calibrate_plane` refuses when contacts are detected**, because calibrating with a hand
+  in frame biases the model and the failure is subtle. `force=true` overrides.

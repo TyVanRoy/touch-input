@@ -53,9 +53,10 @@ Match the symptom, then read the reference file named.
 ## Working rules
 
 **Reproduce before tuning.** Never tune against a live camera — your hand moves between
-runs. Record a clip, then iterate with `tools/replay.py <name> --headless`, which prints
-touch counts per frame over identical input. A tuning change that doesn't move that
-number didn't do anything.
+runs. Record a clip, then iterate against identical frames: `tools/replay.py <name>
+--headless` for a single setting, or `sweep_thresholds` (MCP, or `touchwall.analysis.sweep`)
+to evaluate a whole grid at once and rank the tradeoff. A tuning change that doesn't move
+those numbers didn't do anything. Neither path needs hardware.
 
 **Two failure modes, opposed.** Ghosts (detecting nothing) and dropouts (missing
 something real) trade off against each other. Every threshold change makes one better and

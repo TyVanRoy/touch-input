@@ -1,5 +1,33 @@
 # Tuning and field procedures
 
+## Start here: sweep, don't hand-edit
+
+The fastest way to tune is **not** editing `config.yaml` and re-running. Use the sweep:
+
+```
+sweep_thresholds("empty-wall", {"range_aware.k_noise": [2.0, 2.5, 3.0]}, expected_contacts=5)
+```
+
+It evaluates every combination against **identical frames** and ranks the tradeoff — which
+repeated live edits fundamentally cannot do, because your hand is somewhere different each
+run. Available as an MCP tool or directly via `touchwall.analysis.sweep`. Needs no camera,
+no projector, and no running pipeline; just a recording.
+
+Ranked by confirmed ghost contacts, then raw ghost blobs, then contact retention, then
+total IDs issued. Read all four — a row with zero ghosts that also drops fingers is not a
+win. Full semantics, and why the `ids_issued` tiebreak matters, in
+`references/mcp-and-control.md`.
+
+**A sweep optimises one clip.** Confirm the winner against a recording with the opposite
+failure mode before adopting it.
+
+For a live rig, `diagnostics` beats `status` for anything ghost-related: it reports a 3×3
+spatial grid, and *where* ghosts fall is what distinguishes a threshold problem from a
+stale plane fit.
+
+Hand-editing is still right when you are changing something a sweep cannot express — the
+filter chain, the rig, the camera profile.
+
 ## Range-aware thresholds (the default)
 
 `touch.threshold_mode: range_aware` derives `t_min` per pixel from the depth-noise model

@@ -48,7 +48,9 @@ The camera has never enumerated on USB — that's the blocker for most of what r
    written and skipping until `recordings/empty-wall` exists. If real ghosts do *not*
    cluster at the far end of the wall, the noise model is wrong and should be
    reconsidered rather than retuned — see the note in `config.yaml`.
-4. Tune `t_min_mm` / area window against the actual surface, then M2's acceptance tests.
+4. Tune against the real recordings, then run M2's acceptance tests. Use
+   `sweep_thresholds` rather than hand-editing `config.yaml` — it scores a whole grid
+   against identical frames and ranks the tradeoff.
 5. Measure real touch-to-emit latency (M6).
 
 **Needs the projector (~2026-08-01)**
