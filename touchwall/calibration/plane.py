@@ -56,6 +56,25 @@ class SurfaceModel:
     def shape(self) -> tuple[int, int]:
         return self.d_surf.shape  # type: ignore[return-value]
 
+    def height_field(self, depth_mm: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Millimetres in front of the surface, per pixel, and where that is meaningful.
+
+        For a rigid surface this is simply the plane subtraction -- which is the whole
+        payoff of precomputing `d_surf` at calibration time. A membrane surface would do
+        considerably more work here, and detection would neither know nor care.
+        """
+        valid = (depth_mm > 0) & self.valid
+        if self.roi_mask is not None:
+            valid = valid & self.roi_mask
+
+        # Subtract unconditionally, then zero the invalid pixels by multiplying through
+        # the mask. Both are meaningfully faster than a `where=`-masked subtract or
+        # boolean fancy-indexing, and this runs on every frame.
+        height = self.d_surf - depth_mm
+        height *= valid
+
+        return height, valid
+
     @cached_property
     def border_ring(self) -> np.ndarray:
         """One-pixel rim of the usable region, as a boolean mask.

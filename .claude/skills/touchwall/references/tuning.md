@@ -1,5 +1,35 @@
 # Tuning and field procedures
 
+## Range-aware thresholds (the default)
+
+`touch.threshold_mode: range_aware` derives `t_min` per pixel from the depth-noise model
+instead of using one number everywhere:
+
+```
+sigma_z(z) = z^2 * subpixel_err / (fx * baseline)      # fx and baseline from the device
+T_min[u,v] = clamp(k_noise * sigma_z * temporal_gain, t_min_floor, t_min_ceiling)
+```
+
+**Why it matters.** Stereo noise grows as z², so across a 1.0–2.8m wall the far corners
+are roughly eight times noisier than the near edge. One threshold cannot serve both.
+On synthetic data with that geometry, scalar mode issued **211 track IDs for 5 pressed
+fingers**; range-aware issued 12 and confirmed exactly 5.
+
+**Expect ghosts to be a far-corner phenomenon.** If they are uniform across the wall, the
+cause is something else — a stale plane, or a surface that is not flat.
+
+The area window scales as 1/z² alongside it, since the same fingertip covers far fewer
+pixels at the far end. `area_min_px`/`area_max_px` are quoted at `area_ref_mm`.
+
+**This is validated on synthetic data only, and that validation is partly circular** — the
+synthetic noise is generated from the same model the thresholds use. The real test is a
+60s `empty-wall` recording on the actual rig. If ghosts do not cluster at the far end
+there, the model is wrong and should be reconsidered rather than retuned. Fall back with
+`threshold_mode: scalar`.
+
+At short range every pixel floors at `t_min_floor`, so a close-mounted rig behaves almost
+identically to scalar. The feature only differs where it matters.
+
 ## The two knobs that matter
 
 Everything else is secondary. Both live in `config.yaml` under `touch:`.

@@ -36,10 +36,41 @@ surface:
 touch:
   t_min_mm: 8         # below this is sensor noise and the surface itself
   t_max_mm: 35        # above this is a hovering hand or a body, not a touch
-  area_min_px: 40     # fingertip scale at 848x480
+  area_min_px: 40     # fingertip scale at 848x480, quoted at range_aware.area_ref_mm
   area_max_px: 1500   # palm-edge scale
   confirm_frames: 2   # consecutive frames before a touch is real (kills one-frame ghosts)
   reject_border: true # drop blobs touching the ROI edge (arms crossing in from outside)
+
+  # scalar      -- one t_min for the whole frame (spec v1.0 behaviour)
+  # range_aware -- per-pixel t_min from the depth-noise model, and an area window that
+  #                scales as 1/z^2. Stereo noise grows as z^2, so on a wall viewed
+  #                obliquely the far corners are far noisier than the near edge and a
+  #                single threshold cannot suit both. Expect ghosts to be a far-corner
+  #                phenomenon, and expect raising t_min globally to cost sensitivity
+  #                where the wall is closest.
+  # On synthetic data with the geometry of the real rig (1.0-2.8m) and range-dependent,
+  # spatially-correlated noise, scalar mode issues 211 track IDs for 5 pressed fingers.
+  # range_aware issues 12, confirms exactly 5, and produces zero ghosts on idle frames.
+  #
+  # CAVEAT, because it matters: that synthetic noise is generated from the same z^2 model
+  # these thresholds are derived from, so the comparison validates the implementation, not
+  # the physics. The honest test is a 60s empty-wall recording on the real rig -- see
+  # tests/test_pipeline.py::test_no_ghosts_on_the_real_empty_wall. If real ghosts do not
+  # cluster at the far end of the wall, this model is wrong and should be reconsidered
+  # rather than retuned.
+  #
+  # Degrades gracefully: at short range every pixel floors at t_min_floor, so a
+  # close-mounted rig behaves almost identically to scalar.
+  threshold_mode: range_aware
+  range_aware:
+    k_noise: 2.5            # threshold this many sigma above the noise floor
+    t_min_floor: 6          # never below this, however clean the near field is
+    t_min_ceiling: 20       # never above this, or the far band closes up entirely
+    subpixel_err_px: 0.08   # stereo matching precision, D4xx-class
+    temporal_gain: 0.5      # empirical noise reduction from the temporal filter
+    assumed_baseline_m: 0.095  # only used if the device does not report its baseline
+    scale_area: true
+    area_ref_mm: 2000       # the range area_min_px / area_max_px are quoted at
   hover_band:
     enabled: false
     min_mm: 35
@@ -50,7 +81,20 @@ tracker:
   coast_ms: 200       # how long a lost track survives before it emits "up"
   recover_px: 60      # wider radius to re-link a coasting track that reappears
   coast_extrapolate: false  # coast at last velocity instead of holding position
-  one_euro: {min_cutoff: 1.0, beta: 0.007}
+
+  # beta trades lag against jitter, and lag is the one you cannot see in a static test.
+  # Measured on this implementation (positional lag / jitter sd for 2mm input noise):
+  #
+  #   beta     lag @200px/s   lag @600px/s   jitter at rest
+  #   0.007      7.9 px         12.3 px        0.67 px      <- spec's starting value
+  #   0.05       2.2 px          2.7 px        0.91 px      <- default here
+  #   0.1        1.3 px          1.5 px        1.07 px
+  #
+  # At 2m, 7.9px is ~29mm: the ink visibly trails the fingertip on a slow, deliberate
+  # stroke, which is exactly what painting is. 0.05 costs jitter the finger's own contact
+  # patch (5-10mm) already swamps. Raise beta if strokes feel laggy, lower it only if a
+  # stationary contact visibly shimmers.
+  one_euro: {min_cutoff: 1.0, beta: 0.05}
 
 outputs:
   tuio_port: 3333

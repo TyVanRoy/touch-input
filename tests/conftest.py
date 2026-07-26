@@ -58,7 +58,15 @@ def surface(clean_wall, intrinsics, rng):
 
 @pytest.fixture
 def touch_config() -> TouchConfig:
-    return TouchConfig()
+    """Scalar thresholds, pinned explicitly.
+
+    The detection tests assert against exact millimetre boundaries (a 9mm press is in the
+    band, 7mm is not), which only means anything with a fixed threshold. Range-aware mode
+    derives the floor from the surface distance and is covered in test_range_aware.py.
+    """
+    config = TouchConfig()
+    config.threshold_mode = "scalar"
+    return config
 
 
 def press(

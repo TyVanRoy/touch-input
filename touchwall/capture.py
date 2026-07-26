@@ -113,6 +113,7 @@ class RealSenseCamera:
             fy=rs_intr.fy,
             ppx=rs_intr.ppx,
             ppy=rs_intr.ppy,
+            baseline_m=self._read_baseline_m(),
         )
         if (rs_intr.width, rs_intr.height) != (self.config.width, self.config.height):
             log.info(
@@ -121,6 +122,26 @@ class RealSenseCamera:
                 rs_intr.width,
                 rs_intr.height,
             )
+
+    def _read_baseline_m(self) -> float | None:
+        """Stereo baseline from the device, in metres.
+
+        Needed by range-aware thresholding, which models depth noise as
+        z^2 * subpixel_err / (fx * baseline). Queried rather than assumed: it varies by
+        model, and a wrong constant would silently skew the noise estimate everywhere.
+        """
+        import pyrealsense2 as rs
+
+        try:
+            sensor = self._pipeline.get_active_profile().get_device().first_depth_sensor()
+            if sensor.supports(rs.option.stereo_baseline):
+                return float(sensor.get_option(rs.option.stereo_baseline)) / 1000.0
+        except Exception as exc:  # noqa: BLE001 - not worth failing startup over
+            log.debug("could not read stereo baseline: %s", exc)
+
+        log.info("device did not report a stereo baseline; range-aware thresholds will "
+                 "fall back to the configured assumption")
+        return None
 
     def close(self) -> None:
         if self._pipeline is not None:

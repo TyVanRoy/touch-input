@@ -47,6 +47,11 @@ class Intrinsics:
     fy: float
     ppx: float
     ppy: float
+    # Stereo baseline in metres. Not a pinhole parameter, but it travels with the same
+    # data and range-aware thresholding needs it: depth noise goes as z^2 / (fx *
+    # baseline). Read from the device rather than assumed, since it differs across
+    # D4xx models. None means the source did not report it.
+    baseline_m: float | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -56,10 +61,12 @@ class Intrinsics:
             "fy": self.fy,
             "ppx": self.ppx,
             "ppy": self.ppy,
+            "baseline_m": self.baseline_m,
         }
 
     @classmethod
     def from_dict(cls, data: dict) -> "Intrinsics":
+        baseline = data.get("baseline_m")  # absent in recordings made before this existed
         return cls(
             width=int(data["width"]),
             height=int(data["height"]),
@@ -67,6 +74,7 @@ class Intrinsics:
             fy=float(data["fy"]),
             ppx=float(data["ppx"]),
             ppy=float(data["ppy"]),
+            baseline_m=float(baseline) if baseline is not None else None,
         )
 
 

@@ -88,6 +88,25 @@ class HoverBandConfig:
 
 
 @dataclass
+class RangeAwareConfig:
+    """Per-pixel thresholds derived from the depth-noise model.
+
+    Stereo depth noise grows as z^2, so on an obliquely-viewed wall the far corners are
+    several times noisier than the near edge. A single scalar t_min is therefore either
+    too loose near or too tight far. See addendum section 1.1.
+    """
+
+    k_noise: float = 2.5          # threshold at this many sigma above the noise floor
+    t_min_floor: float = 6.0      # never go below this, however clean the near field is
+    t_min_ceiling: float = 20.0   # never go above this, or the far band closes up
+    subpixel_err_px: float = 0.08  # stereo matching precision, D4xx-class
+    temporal_gain: float = 0.5    # empirical noise reduction from the temporal filter
+    assumed_baseline_m: float = 0.095  # used only when the device does not report one
+    scale_area: bool = True       # scale the area window as 1/z^2 as well
+    area_ref_mm: float = 2000.0   # range the configured area_min/max are quoted at
+
+
+@dataclass
 class TouchConfig:
     t_min_mm: float = 8.0
     t_max_mm: float = 35.0
@@ -95,13 +114,21 @@ class TouchConfig:
     area_max_px: int = 1500
     confirm_frames: int = 2
     reject_border: bool = True
+    # range_aware by default: on synthetic data with the real rig's geometry, a scalar
+    # threshold issues 211 track IDs for 5 fingers. See the note in config.yaml, including
+    # why that comparison is not yet a validation of the underlying physics.
+    threshold_mode: str = "range_aware"  # scalar | range_aware
+    range_aware: RangeAwareConfig = field(default_factory=RangeAwareConfig)
     hover_band: HoverBandConfig = field(default_factory=HoverBandConfig)
 
 
 @dataclass
 class OneEuroConfig:
     min_cutoff: float = 1.0
-    beta: float = 0.007
+    # 0.05 rather than the spec's 0.007: measured lag at 0.007 is ~8px on a slow stroke,
+    # about 29mm at 2m, for jitter the finger's own contact patch already swamps.
+    # See the table in config.yaml.
+    beta: float = 0.05
 
 
 @dataclass

@@ -4,8 +4,14 @@ A standalone **touch server**: a RealSense depth camera aimed obliquely at any f
 surface turns that surface into a multi-touch input device. Output is broadcast over
 standard protocols; demo apps are just clients. Classical CV only — no ML, no GPU.
 
-`docs/touch-input-pipeline-spec.md` is the source of truth for *what* to build. This file
-covers *how to work in the repo*. Deeper domain knowledge lives in
+`docs/touch-input-pipeline-spec.md` is the source of truth for *what* to build, and
+`docs/touch-input-pipeline-addendum-v1.1.md` extends it — nothing in the addendum
+invalidates v1.0. The addendum adds an analytic error budget to test against, a
+characterization tool (M4.5), a second-camera plan (M7), and a rear-projection membrane
+rig (M8–M9). Its predictions are **predictions**; the point of `tools/measure.py` is to
+falsify them, and measured-vs-predicted deviations should be written up, not tuned away.
+
+This file covers *how to work in the repo*. Deeper domain knowledge lives in
 `.claude/skills/touchwall/references/`.
 
 `docs/operating-guide.md` is the human-facing manual — running the rig, reading every
@@ -86,6 +92,15 @@ calib/ recordings/ debug_dumps/    gitignored artifacts
   plane depends only on camera pose; the homography depends on camera *and* projector.
 - **Recordings store raw `uint16`**, converted to millimetres on load via the recorded
   `depth_scale`. Never hardcode 0.001 — it is per-device and a preset can change it.
+- **Synthetic noise must be range-dependent *and* spatially correlated.** Flat i.i.d.
+  gaussian noise is annihilated by detection's 3×3 morphological open — an isolated hot
+  pixel needs its whole neighbourhood hot to survive — so a corpus built that way shows
+  zero ghosts no matter how bad the thresholds are. `make_synthetic_recording.py` scales
+  noise as z² and blurs it to a ~1.5px correlation length, which is what makes the
+  scalar-vs-range-aware difference visible at all.
+- **The surface model owns the height field** (`Surface.height_field`). `detection.py`
+  consumes a height field and must not know whether it came from a plane, a snapshot, or
+  a spatially high-passed membrane. Keep that seam.
 - **`SurfaceModel.border_ring` is a `cached_property`.** If you mutate `roi_mask`, evict
   it (`model.__dict__.pop("border_ring", None)`) or detection uses a stale rim.
 - **Outputs receive `tracker.current_touches()`, not `tracker.update()`'s return value.**

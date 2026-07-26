@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from touchwall.config import TouchConfig, TrackerConfig
+from touchwall.config import OneEuroConfig, TouchConfig, TrackerConfig
 from touchwall.tracker import OneEuroFilter, Tracker, TrackState
 from touchwall.types import TouchCandidate
 
@@ -221,14 +221,51 @@ def test_one_euro_suppresses_jitter_at_rest():
     assert spread_out < spread_in / 2
 
 
+def measure_lag_px(beta: float, speed_px_s: float, min_cutoff: float = 1.0) -> float:
+    """Steady-state positional lag while tracking a constant-velocity ramp."""
+    filt = OneEuroFilter(min_cutoff=min_cutoff, beta=beta)
+    step = speed_px_s * FRAME_DT
+    output = 0.0
+    for i in range(120):
+        output = filt.apply(i * step, i * FRAME_DT)
+    return (119 * step) - output
+
+
+@pytest.mark.parametrize("speed_px_s, max_lag_px", [(200, 3.0), (600, 3.5), (1200, 4.0)])
+def test_default_smoothing_lag_stays_small(speed_px_s, max_lag_px):
+    """Lag is the failure mode a static jitter test will not show you.
+
+    At the spec's starting beta of 0.007 this implementation lagged ~7.9px on a slow
+    stroke -- roughly 29mm at 2m, a visible gap between fingertip and ink. These bounds
+    pin the retuned default so that regression cannot come back unnoticed.
+    """
+    assert measure_lag_px(OneEuroConfig().beta, speed_px_s) < max_lag_px
+
+
+def test_higher_beta_means_less_lag():
+    """The knob has to work in the direction the config comment claims."""
+    assert measure_lag_px(0.1, 600) < measure_lag_px(0.05, 600) < measure_lag_px(0.007, 600)
+
+
+def test_lag_is_worst_at_low_speed():
+    """Counterintuitive but important when quoting a lag figure.
+
+    cutoff = min_cutoff + beta * speed, so a slow contact is filtered hardest. A single
+    'the filter adds N ms' number is meaningless without the velocity it was measured at.
+    """
+    slow_ms = measure_lag_px(0.007, 200) / 200 * 1000
+    fast_ms = measure_lag_px(0.007, 1200) / 1200 * 1000
+    assert slow_ms > fast_ms
+
+
 def test_one_euro_keeps_up_with_fast_motion():
     """Smoothing must not become lag: a fast drag has to stay close to the truth."""
-    filt = OneEuroFilter(min_cutoff=1.0, beta=0.007)
+    filt = OneEuroFilter(min_cutoff=1.0, beta=OneEuroConfig().beta)
     last = 0.0
     for i in range(30):
         last = filt.apply(i * 20.0, i * FRAME_DT)  # 600 px/s
 
-    assert abs(last - 29 * 20.0) < 40  # within two frames of travel
+    assert abs(last - 29 * 20.0) < 5
 
 
 def test_one_euro_tolerates_a_repeated_timestamp():
