@@ -70,6 +70,10 @@ Without hardware:
 Hotkeys: `[p]` plane · `[r]` ROI · `[v]` depth/height view · `[m]` mask · `[s]` save
 frame bundle · `[q]` quit.
 
+**→ [`docs/operating-guide.md`](docs/operating-guide.md)** explains how to read the
+display, what every colour and marker means, and how to tune. Read that one if you are
+running the rig rather than working on the code.
+
 ## Outputs
 
 Both always-on, both stateless — clients connect and disconnect freely.

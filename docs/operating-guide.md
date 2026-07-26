@@ -1,0 +1,243 @@
+# Operating guide
+
+How to run the touch server and read what it shows you. For *what the system is*, see
+`touch-input-pipeline-spec.md`. For working on the code, see `CLAUDE.md`.
+
+---
+
+## 1. Starting it
+
+Open a terminal in the repo root. **Always use the venv interpreter explicitly** — there
+is no system Python on this machine, and bare `python` hits the Microsoft Store alias stub
+and fails with a confusing message.
+
+### With no camera (right now)
+
+```powershell
+.venv\Scripts\python.exe -m touchwall --mock recordings\synthetic-touches --ui combined
+```
+
+Then open **http://127.0.0.1:8080/paint.html**.
+
+Synthetic fingers replay through the real pipeline. The plane calibrates itself from the
+recording, so there is nothing to set up.
+
+### With the camera
+
+```powershell
+.venv\Scripts\python.exe tools\first_light.py     # hardware gate -- run this first
+.venv\Scripts\python.exe -m touchwall
+```
+
+`first_light.py` answers the questions that otherwise get misdiagnosed as pipeline bugs:
+is the camera there, is it on a USB 3 link, is it delivering the frame rate we asked for,
+and is the depth image mostly real measurements rather than holes.
+
+### Options
+
+| Flag | Effect |
+|---|---|
+| `--mock recordings\<name>` | Replay a recording instead of the camera |
+| `--ui controller` | One window, surface view as an inset (default) |
+| `--ui combined` | One window, controller and surface side by side |
+| `--ui projector` | Controller on the laptop, fullscreen surface on display 2 |
+| `--no-outputs` | Do not start the TUIO/WebSocket servers |
+| `--no-demo` | Do not serve `demo/paint.html` |
+| `-v` | Verbose; logs every touch down and up |
+
+> **Do not double-click `demo/paint.html`.** Browsers block WebSocket connections from
+> `file://` pages to localhost, so the demo will sit on "connecting" forever while the
+> server is perfectly healthy. Always go through `http://127.0.0.1:8080/paint.html`.
+
+---
+
+## 2. First run on a real wall
+
+Order matters: **aim → plane → ROI → homography**. The plane fit depends only on where the
+camera is pointing; the homography depends on the camera *and* the projector. Move the
+camera and you redo both; move the projector and you redo only the homography.
+
+1. **Aim the camera** at the surface and lock the mount down. A sagging clamp silently
+   ruins the calibration later.
+2. **Clear the surface** completely — no hands, no props — and press **`[p]`**. It
+   captures 30 frames, about a second. Read the result in the status panel: you want
+   **RMS under 8mm and coverage above 70%**. Red means the fit failed its checks.
+3. **Press `[r]`** and click the corners of the active area, then `[enter]`. Use
+   **exactly four** where you can — that also produces the provisional mapping that makes
+   the surface view meaningful. Right-click or `[backspace]` undoes a corner, `[esc]`
+   cancels.
+4. **Touch the surface.** Contacts should appear immediately.
+
+Calibration persists to `calib/surface.npz` and reloads on the next start.
+
+---
+
+## 3. Reading the controller view
+
+By default this is the **height view**: not raw depth, but how far each pixel sticks out
+in front of the calibrated surface. This is the view to tune against, because it shows
+directly what the thresholds are cutting rather than leaving you to infer it from
+behaviour. Press **`[v]`** for the raw depth colormap, which is better for aiming.
+
+### Colours
+
+| What you see | Means |
+|---|---|
+| Near-black | At or below `t_min_mm` (8mm) — the surface itself plus sensor noise |
+| Red | Low in the touch band — a fingertip pressed right against the surface |
+| Yellow | High in the touch band, near `t_max_mm` — about to be discarded as a hover |
+| Cool dim blue-grey | Above the band: hovering hands, forearms, bodies. Brightens with distance |
+| Magenta tint | The touch-band mask — the pixels that passed the threshold and went to blob detection |
+| Dimmed region | Outside the ROI, ignored entirely |
+| Yellow polygon | Your ROI, with numbered corners |
+
+**A correctly calibrated plane makes the whole surface go flat black.** Blotches,
+gradients or drifting patches there mean the plane fit is wrong, and everything downstream
+will be wrong with it. That is the single most useful thing this view tells you.
+
+### Markers
+
+| Marker | Means |
+|---|---|
+| Faint grey circle | A raw per-frame blob from detection, no identity yet. Sized by pixel area |
+| Bright circle + crosshair + `#N` | A tracked contact with a stable ID. Colour is keyed to the ID |
+| Trailing line | The contact's last 32 positions |
+| Thin hollow circle marked "coast" | The tracker is holding a contact whose blob briefly vanished — a *guess*, not a measurement |
+
+The useful signal is the **difference** between the grey and the bright markers. A grey
+blob with no bright marker on it is a contact the tracker is failing to pick up.
+
+---
+
+## 4. Reading the status panel
+
+```
+ 25.2 fps  89.1 ms/frame  [mock synthetic-touches]
+   capture 45.8  detect 4.2  track 0.2  render 38.9
+ touches 5   blobs 5   rejected 0
+ plane RMS 0.5mm, 100% coverage
+ mapping: provisional (ROI quad)
+```
+
+| Line | What to watch for |
+|---|---|
+| Per-stage timings | The latency budget, measured rather than estimated. `render` is the debug UI's own cost and does **not** count against touch-to-emit latency, because broadcast happens before rendering |
+| `touches` | Confirmed, tracked contacts |
+| `blobs` | Raw candidates this frame, before tracking |
+| `rejected` | Blobs thrown out by the area or border filters. If this climbs while you are touching, the area window is wrong for the camera distance |
+| Plane line | Green is healthy, red failed its checks. Want RMS <8mm, coverage >70% |
+| Mapping line | Says `provisional` until a real homography exists |
+
+---
+
+## 5. Reading the surface view
+
+Normalized `[0..1]²` — projector space. This is what the projector will eventually
+display; for now it lives on your screen. Grid lines mark 10% intervals, brighter at the
+centre. Each contact appears as a ring labelled with its ID, in the same colour as the
+controller view, so you can match them up.
+
+A contact mapping **outside** the surface is drawn red rather than silently clamped —
+callers need to be able to tell "at the edge" from "off the surface".
+
+> **The yellow PROVISIONAL MAPPING warning is important.** Until the projector arrives,
+> the mapping is just your four ROI corners stretched to a unit square. It is a stand-in
+> so the view is legible, not a calibration, and its accuracy is only as good as where you
+> clicked. The real 6–9 point homography replaces it and the warning disappears.
+
+---
+
+## 6. The paint demo
+
+Every touch ID gets a hue, golden-angle stepped so adjacent IDs never look similar. Stroke
+width runs *inverse* to speed — a slow deliberate stroke draws fat, a fast flick draws
+thin — scaled by pressure. The ring is the live cursor. **Double-tap a corner to clear.**
+
+Pressure here is depth into the touch band, not force: a depth camera cannot measure force.
+1.0 means right against the surface, 0.0 means at the top of the band.
+
+If you are watching the mock loop, the colours change each time it repeats. That is
+correct — IDs are never recycled within a session, so each loop gets fresh IDs and hues.
+
+---
+
+## 7. Hotkeys
+
+| Key | Action |
+|---|---|
+| `p` | Plane calibration (clear the surface first) |
+| `r` | Redraw the ROI |
+| `v` | Toggle height / depth view |
+| `m` | Toggle the touch-band mask overlay |
+| `s` | Save a frame bundle to `debug_dumps/` for offline analysis |
+| `h` | Homography calibration (arrives with the projector) |
+| `q` or `Esc` | Quit |
+
+During ROI editing: click to add a corner, right-click or `[backspace]` to undo,
+`[enter]` to accept, `[esc]` to cancel. `[q]` does not quit while editing.
+
+Closing the window with its X also exits cleanly.
+
+---
+
+## 8. Consuming the output
+
+Both outputs are always-on and stateless — connect and disconnect whenever.
+
+**WebSocket** `ws://<host>:8765`, one message per frame:
+
+```json
+{"t": 1234567.89,
+ "touches": [{"id": 12, "phase": "move", "x": 0.4312, "y": 0.7719, "pressure": 0.6}]}
+```
+
+`x`/`y` are normalized surface coordinates and are **not** clamped. An empty `touches`
+array is how you learn everything lifted.
+
+**TUIO 1.1** UDP `:3333`, `/tuio/2Dcur` with the standard alive/set/fseq pattern —
+TouchDesigner, Processing, Max and openFrameworks ingest this natively. Note TUIO 2Dcur
+carries no pressure field; use the WebSocket if you need it.
+
+---
+
+## 9. Tuning
+
+Two knobs matter, both under `touch:` in `config.yaml`:
+
+- **`t_min_mm`** (8) — the floor. Raise it to kill ghosts; too high and light contacts stop
+  registering. Set it from evidence: read the plane fit's **RMS** and clear it with margin.
+- **`t_max_mm`** (35) — the ceiling. Raise it if touches drop mid-press; too high and
+  hovering starts registering.
+
+Different surfaces genuinely need different bands. Smooth drywall and textured concrete
+are not the same problem, and retuning is a 30-second config edit by design.
+
+**Do not tune against a live camera.** Your hand moves between runs, so nothing is
+comparable. Record a clip, then iterate offline against identical frames:
+
+```powershell
+.venv\Scripts\python.exe tools\record_frames.py five-fingers --seconds 15
+.venv\Scripts\python.exe tools\replay.py five-fingers --headless
+```
+
+`--headless` prints touch counts per frame with no window. A tuning change that does not
+move that number did nothing.
+
+Full symptom-to-knob tables live in `.claude/skills/touchwall/references/tuning.md`.
+
+---
+
+## 10. Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `python` not found | Store alias stub | Use `.venv\Scripts\python.exe` |
+| `0 device(s)` | Not plugged in, or a dead cable | Blue/SS port, the active cable that shipped with it, no hub |
+| USB 2.1 reported | Cable or port | Different port; bandwidth-starved depth otherwise |
+| Demo stuck on "connecting" | Opened via `file://` | Use `http://127.0.0.1:8080/paint.html` |
+| Ghost touches on an empty wall | Stale plane, or `t_min_mm` under the noise floor | Recalibrate with `[p]`; raise `t_min_mm` |
+| Touches drop mid-stroke | Contact leaving the band | Raise `t_max_mm` slightly; raise `tracker.coast_ms` |
+| Nothing detected at all | No surface model | Clear the surface and press `[p]` |
+| Surface view empty | No mapping | Press `[r]` and click **four** corners |
+| Plane fit unhealthy | Crooked aim, clutter, or a non-flat surface | Re-aim; draw an ROI excluding floor and ceiling |
+| Port already in use | A previous instance is still running | Close it, or pass `--no-outputs` |

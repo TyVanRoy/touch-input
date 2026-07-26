@@ -8,6 +8,11 @@ standard protocols; demo apps are just clients. Classical CV only — no ML, no 
 covers *how to work in the repo*. Deeper domain knowledge lives in
 `.claude/skills/touchwall/references/`.
 
+`docs/operating-guide.md` is the human-facing manual — running the rig, reading every
+colour and marker in the UI, the calibration walkthrough, and a troubleshooting table.
+**Keep it current when the UI or the CLI changes**; it is the document that gets read at
+the wall, when nobody is going to open the source.
+
 ## Environment (Windows)
 
 There is no system Python on PATH — `python`/`python3` hit the Microsoft Store alias stub
