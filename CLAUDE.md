@@ -70,6 +70,10 @@ touchwall/
   outputs/ws.py         WebSocket :8765, per-frame JSON (asyncio on a daemon thread)
   outputs/tuio.py       TUIO 1.1 /tuio/2Dcur over UDP :3333
   demo_server.py        static HTTP for demo/, so paint.html is not opened via file://
+  commands.py           the control command surface: plain functions over a Pipeline
+  control.py            loopback-only request/response channel; queues, never executes
+  analysis.py           offline replay + threshold sweeps over recordings (no hardware)
+  mcp_server.py         thin MCP wrapper over commands.py and analysis.py
   types.py              DepthFrame, Intrinsics, TouchCandidate, Touch  (stable contracts)
   config.py             config.yaml -> nested dataclasses, spec defaults as fallbacks
   main.py               pipeline wiring + the frame loop
@@ -117,6 +121,17 @@ calib/ recordings/ debug_dumps/    gitignored artifacts
 - **`demo/paint.html` must be served over HTTP, not opened from disk.** Chrome and Edge
   treat a `file://` page as an opaque origin and block its WebSocket to localhost under
   Private Network Access. `demo_server.py` exists solely for this.
+- **The control channel binds loopback only, and refuses anything else.** It can
+  recalibrate the rig; the broadcast socket in `outputs/ws.py` deliberately binds
+  `0.0.0.0` for clients. Opposite requirements, which is why they are separate sockets and
+  why control commands are not inbound messages on the broadcast one.
+- **Control commands are queued and drained by the frame loop, never executed on the
+  socket thread.** They must be cheap, and anything needing the camera or surface sets a
+  flag (`request_calibration()` and friends) for the loop to action at a safe point.
+- **Sweeps and the ghost regression seed the RANSAC fit.** `build_surface_model` defaults
+  to an unseeded generator, so the fitted plane — and whether a marginal blob clears the
+  threshold — varies between runs. Two sweep rows fitted from different planes are not
+  comparable, which is the whole premise of a sweep.
 - **The tracker matches on `raw_xy`, never on the smoothed `cam_xy`.** One-Euro lags a
   fast contact by ~18px at 600px/s, which eats most of the 40px match radius before the
   finger has moved. Matching on the smoothed position makes crossing fingers swap IDs or
@@ -127,8 +142,9 @@ calib/ recordings/ debug_dumps/    gitignored artifacts
 ## Status
 
 Built: capture, plane calibration, range-aware detection, tracking, TUIO + WebSocket
-outputs, the paint demo, UI (3 display modes), mock/replay, the membrane rig, 175 tests.
-M0–M3 and M8 are met **against synthetic data only**. Nothing has touched real hardware.
+outputs, the paint demo, UI (3 display modes), mock/replay, the membrane rig, an MCP
+control surface, 233 tests. M0–M3 and M8 are met **against synthetic data only**. Nothing
+has touched real hardware.
 
 See the README for the milestone table and the prioritized next-session list.
 

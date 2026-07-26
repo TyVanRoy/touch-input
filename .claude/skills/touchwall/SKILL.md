@@ -1,6 +1,6 @@
 ---
 name: touchwall
-description: Domain knowledge for the touchwall depth-camera touch pipeline — RealSense/depth-sensing behaviour, the coordinate geometry (plane fitting, deprojection, homography), the output protocols, the membrane (rear-fabric) rig, and the field-tuning playbook. Use when working on capture, calibration, detection, tracking, mapping, outputs or the operator UI in this repo; when touch detection misbehaves (ghost touches, dropped contacts, drifting positions, jittery blobs, laggy strokes); when calibrating a plane or homography; when choosing or changing threshold values in config.yaml; when the debug window will not close; when a TUIO or WebSocket client sees nothing; when working on the fabric/rear-projection rig or bass-induced false touches; or when diagnosing a RealSense camera that will not stream, streams slowly, or returns holes.
+description: Domain knowledge for the touchwall depth-camera touch pipeline — RealSense/depth-sensing behaviour, the coordinate geometry (plane fitting, deprojection, homography), the output protocols, the membrane (rear-fabric) rig, the MCP control channel, and the field-tuning playbook. Use when working on capture, calibration, detection, tracking, mapping, outputs or the operator UI in this repo; when touch detection misbehaves (ghost touches, dropped contacts, drifting positions, jittery blobs, laggy strokes); when calibrating a plane or homography; when choosing or changing threshold values in config.yaml; when running a threshold sweep against a recording; when driving the rig from an agent or working on its MCP server or control channel; when the debug window will not close; when a TUIO or WebSocket client sees nothing; when working on the fabric/rear-projection rig or bass-induced false touches; or when diagnosing a RealSense camera that will not stream, streams slowly, or returns holes.
 ---
 
 # touchwall
@@ -46,6 +46,8 @@ Match the symptom, then read the reference file named.
 | A client receives nothing, or contacts flicker | Snapshot vs event stream; `file://` origin | `references/outputs-and-ui.md` |
 | Anything on the fabric / rear-projection rig | Spatial high-pass, dent detection, bass | `references/membrane.md` |
 | False touches on every bass hit | Baseline width, or a temporal model crept in | `references/membrane.md` |
+| Driving the rig from an agent; MCP tools | Control channel, command surface, sweeps | `references/mcp-and-control.md` |
+| Tuning thresholds against a recording | Use `sweep_thresholds`, not repeated live edits | `references/mcp-and-control.md` |
 | Everything is subtly wrong after a change | Check the invariants in `CLAUDE.md` first | `CLAUDE.md` |
 
 ## Working rules
@@ -86,3 +88,5 @@ a missing config falls back to spec defaults. Preserve that behaviour.
   snapshot rather than the event stream, and the OpenCV HighGUI traps.
 - `references/membrane.md` — the rear-fabric rig: why bass and fingers separate by spatial
   frequency, the measured tuning tables, and what has never been tested.
+- `references/mcp-and-control.md` — driving the rig from an agent: the command surface, the
+  loopback-only control channel, and how threshold sweeps rank results.

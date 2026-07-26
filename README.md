@@ -12,7 +12,7 @@ See `docs/touch-input-pipeline-spec.md` for the full technical spec.
 
 ## Status
 
-**175 tests passing.** The whole pipeline runs end to end with no hardware.
+**233 tests passing.** The whole pipeline runs end to end with no hardware.
 
 | Milestone | State |
 |---|---|
@@ -29,8 +29,9 @@ See `docs/touch-input-pipeline-spec.md` for the full technical spec.
 | M9 membrane on fabric | Not started — needs fabric |
 
 Built: capture, plane calibration, range-aware detection, tracking with stable IDs,
-TUIO + WebSocket outputs, the paint demo, a three-mode operator UI, record/replay, and a
-membrane (rear-fabric) rig validated against simulated bass.
+TUIO + WebSocket outputs, the paint demo, a three-mode operator UI, record/replay, a
+membrane (rear-fabric) rig validated against simulated bass, and an MCP server for driving
+the rig and sweeping thresholds from an agent.
 
 **Nothing has touched real hardware yet.** Every number below comes from synthetic data.
 
@@ -132,6 +133,57 @@ frame bundle · `[q]` quit.
 **→ [`docs/operating-guide.md`](docs/operating-guide.md)** explains how to read the
 display, what every colour and marker means, and how to tune. Read that one if you are
 running the rig rather than working on the code.
+
+## Driving it from an agent (MCP)
+
+An MCP server exposes the rig to an agent — for diagnosing ghost touches, sweeping
+thresholds, and calibrating without memorising hotkeys.
+
+```powershell
+# terminal 1 — the rig. Opens a control channel on 127.0.0.1:8766.
+.venv\Scripts\python.exe -m touchwall --mock recordings\synthetic-touches
+
+# terminal 2 — the MCP server
+.venv\Scripts\python.exe -m touchwall.mcp_server
+```
+
+To register it with Claude Code, add to `.mcp.json` in the repo root (already checked in):
+
+```json
+{ "mcpServers": { "touchwall": {
+    "command": ".venv/Scripts/python.exe", "args": ["-m", "touchwall.mcp_server"] } } }
+```
+
+Then ask things like *"why am I getting ghost touches?"* or *"sweep k_noise from 2 to 3
+against the empty-wall recording"*.
+
+**Tools that need the rig running:** `status`, `touches`, `diagnostics`,
+`get_live_config`, `set_live_config`, `calibrate_plane`, `set_roi`, `save_debug_bundle`,
+`stop_pipeline`.
+
+**Tools that need nothing at all** — no camera, no projector, no pipeline:
+`list_recordings`, `replay_recording`, `sweep_thresholds`, `get_file_config`.
+
+That second group is most of the value. `sweep_thresholds` evaluates a whole grid of
+threshold values against **identical frames** and ranks the tradeoff, which is the tedious
+part of tuning and needs no hardware:
+
+```
+sweep_thresholds("empty-wall", {"range_aware.k_noise": [2.0, 2.5, 3.0]}, expected_contacts=5)
+```
+
+Two things worth knowing:
+
+- **The control channel is loopback-only, on purpose.** It can recalibrate the rig, so it
+  refuses to bind anything but `127.0.0.1` — at an event on venue wifi, an open control
+  port is somebody stopping the show. Tunnel over SSH if you need it remotely, or set
+  `--control-token` on a shared machine. Disable entirely with `--no-control`.
+- **`set_live_config` does not write `config.yaml`.** Live edits apply from the next frame
+  and vanish on restart, so an agent experimenting can't leave the rig in a state nobody
+  can explain later.
+
+`calibrate_plane` refuses if contacts are currently detected — calibrating with a hand in
+frame biases the surface model and the failure is subtle. Pass `force=true` to override.
 
 ## Outputs
 

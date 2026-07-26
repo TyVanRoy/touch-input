@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "touchwall": {
+      "command": ".venv/Scripts/python.exe",
+      "args": ["-m", "touchwall.mcp_server"],
+      "env": {
+        "TOUCHWALL_CONTROL_URL": "ws://127.0.0.1:8766"
+      }
+    }
+  }
+}

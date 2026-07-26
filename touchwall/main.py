@@ -29,7 +29,9 @@ from .calibration.plane import (
     roi_mask_from_polygon,
 )
 from .capture import MockCamera, open_camera
+from .commands import CommandError, dispatch
 from .config import REPO_ROOT, Config
+from .control import DEFAULT_CONTROL_PORT, ControlServer
 from .demo_server import DemoServer
 from .detection import detect
 from .mapping import Mapping, map_touches, provisional_from_roi
@@ -76,7 +78,38 @@ class Pipeline:
         if self.membrane_rig:
             log.info("rig: membrane_rear -- touch is a deformation, not an object")
 
+        # State the control commands read, and the flags they set for the frame loop to
+        # act on. Commands never touch the camera or the surface directly -- they ask, and
+        # the loop does it between frames.
+        self.last_stats: dict = {}
+        self.last_blob_positions: list[tuple[float, float]] = []
+        self.calibration_requested = False
+        self.bundle_requested = False
+        self.shutdown_requested = False
+
         self._load_existing_calibration()
+
+    # -- control hooks ---------------------------------------------------------------
+
+    def request_calibration(self) -> None:
+        self.calibration_requested = True
+
+    def request_bundle(self) -> Path:
+        self.bundle_requested = True
+        return DEBUG_DUMP_DIR
+
+    def request_shutdown(self) -> None:
+        self.shutdown_requested = True
+
+    def invalidate_caches(self) -> None:
+        """Drop derived arrays after a config change.
+
+        The threshold and area fields key their caches on the config values that produced
+        them, so those evict themselves. The ROI border ring does not -- it is a
+        cached_property keyed on nothing.
+        """
+        if self.surface is not None:
+            self.surface.__dict__.pop("border_ring", None)
 
     def detect_frame(self, depth_mm):
         """Run whichever detector this rig uses.
@@ -262,6 +295,8 @@ def run(
     outputs_enabled: bool = True,
     serve_demo: bool = True,
     demo_port: int = 8080,
+    control_port: int | None = DEFAULT_CONTROL_PORT,
+    control_token: str | None = None,
 ) -> int:
     if ui_mode:
         config.ui.mode = ui_mode
@@ -278,6 +313,14 @@ def run(
     pipeline = Pipeline(config, camera, source)
     broadcaster = build_outputs(config, outputs_enabled)
     demo = DemoServer(demo_port) if (serve_demo and outputs_enabled) else None
+
+    control: ControlServer | None = None
+    if control_port:
+        try:
+            control = ControlServer(port=control_port, token=control_token)
+        except Exception as exc:  # noqa: BLE001 - a control channel is not worth aborting for
+            log.error("control channel failed to start: %s", exc)
+
     ui = UI(config.ui)
 
     frame_times: deque[float] = deque(maxlen=30)
@@ -355,6 +398,46 @@ def run(
 
             tracks = pipeline.tracker.active_tracks
 
+            # What the control commands read. Recorded every frame so `status` and
+            # `diagnostics` describe the live system rather than re-running detection.
+            pipeline.last_blob_positions = (
+                [c.cam_xy for c in detection.touches] if detection else []
+            )
+            pipeline.last_stats = {
+                "fps": len(frame_times) / sum(frame_times) if sum(frame_times) > 0 else 0.0,
+                "capture_ms": capture_ms,
+                "detect_ms": detect_ms,
+                "track_ms": track_ms,
+                "render_ms": render_ms,
+                "candidates": len(detection.touches) if detection else 0,
+                "rejected": detection.rejected if detection else 0,
+            }
+
+            # Drain the control channel between frames: commands then see consistent state
+            # and cannot race a detection pass.
+            if control is not None:
+                for cmd in control.drain():
+                    try:
+                        cmd.respond(dispatch(pipeline, cmd.name, cmd.params))
+                    except CommandError as exc:
+                        cmd.fail(str(exc), kind="invalid_request")
+                    except Exception as exc:  # noqa: BLE001 - never kill the loop
+                        log.exception("control command %r failed", cmd.name)
+                        cmd.fail(f"{type(exc).__name__}: {exc}", kind="internal")
+
+            if pipeline.calibration_requested:
+                pipeline.calibration_requested = False
+                log.info("calibration requested over the control channel")
+                collecting = []
+
+            if pipeline.bundle_requested:
+                pipeline.bundle_requested = False
+                save_debug_bundle(frame, pipeline, detection)
+
+            if pipeline.shutdown_requested:
+                log.info("shutdown requested over the control channel")
+                break
+
             stats = FrameStats(
                 fps=len(frame_times) / sum(frame_times) if sum(frame_times) > 0 else 0.0,
                 capture_ms=capture_ms,
@@ -401,6 +484,8 @@ def run(
     finally:
         ui.close()
         broadcaster.close()
+        if control is not None:
+            control.close()
         if demo is not None:
             demo.close()
         camera.close()
@@ -423,6 +508,15 @@ def main(argv: list[str] | None = None) -> int:
         "--no-demo", action="store_true", help="do not serve demo/paint.html over HTTP"
     )
     parser.add_argument("--demo-port", type=int, default=8080)
+    parser.add_argument(
+        "--no-control", action="store_true",
+        help="do not open the localhost control channel used by the MCP server",
+    )
+    parser.add_argument("--control-port", type=int, default=DEFAULT_CONTROL_PORT)
+    parser.add_argument(
+        "--control-token", default=None,
+        help="require this token on control requests (for a shared machine)",
+    )
     parser.add_argument("--verbose", "-v", action="store_true")
     args = parser.parse_args(argv)
 
@@ -439,6 +533,8 @@ def main(argv: list[str] | None = None) -> int:
         outputs_enabled=not args.no_outputs,
         serve_demo=not args.no_demo,
         demo_port=args.demo_port,
+        control_port=None if args.no_control else args.control_port,
+        control_token=args.control_token,
     )
 
 
